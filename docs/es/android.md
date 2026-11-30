@@ -3,8 +3,10 @@
 El launcher (`apps/launcher`, Tauri 2) también se compila como app de Android. En el teléfono hace lo mismo que en PC:
 lee la imagen de disco del propio jugador con `dwx`, con las mismas pantallas, opciones y progreso, y deja el contenido
 extraído listo para el juego. Nada del juego original va dentro de la app. La decisión está en la
-[ADR 0027](../adr/0027-android-as-a-target.md). Ejecutar el propio juego en Android es otro trabajo: esta página
-termina en el [traspaso](#traspaso-al-juego), el punto donde se conecta el juego.
+[ADR 0027](../adr/0027-android-as-a-target.md). El juego va en el mismo APK, como segunda actividad en su propio
+proceso: esta página termina en el [traspaso](#traspaso-al-juego), y
+[android-launcher-bridge.md](android-launcher-bridge.md) describe la compilación de una sola app, la escritura del
+contenido y el lado del juego.
 
 ## Qué lleva el APK
 
@@ -12,6 +14,7 @@ termina en el [traspaso](#traspaso-al-juego), el punto donde se conecta el juego
 |---|---|---|
 | Launcher | `MainActivity`, la actividad de Tauri con la UI web del launcher | `apps/launcher` (el mismo crate que en PC, compilado como `libdwe_launcher.so`) |
 | Lector de discos | `libdwx.so`: el programa `dwx` con nombre de biblioteca, uno por ABI | `apps/dwx`, compilado con el NDK |
+| Juego | `DweActivity` (SDL, proceso `:game`) con `libdwe-game.so` y los paquetes del equipo | `apps/game`, preparado por `scripts/stage_android_game.sh`; un APK de la CI no lleva nada de eso |
 
 Android solo deja que una app ejecute programas desde su propia carpeta de bibliotecas, así que `dwx` va empaquetado
 como `lib/<abi>/libdwx.so` y el APK mantiene sus bibliotecas extraídas (`useLegacyPackaging`). Android lo instala en
@@ -34,61 +37,156 @@ La pantalla *Instalar desde el disco* es la de PC. Solo cambia cómo llega el ar
    archivos a la vez, para que una hoja CUE venga con sus BIN; un BIN o ISO suelto, o un archivo ZIP o 7z, funcionan
    como en PC.
 2. **Copiar.** Android da a la app flujos de datos (direcciones `content://`), no rutas, y una hoja CUE nombra sus BIN
-   por ruta, así que el launcher primero copia los archivos elegidos a `files/disc/`, tras comprobar el espacio libre.
-   La copia aparece como un paso de la misma barra de progreso.
+   por ruta, así que el launcher primero copia los archivos elegidos, con su nombre, a `files/tmp/disc/`, tras comprobar
+   el espacio libre (`GamePlugin.pickedOpen` entrega a Rust un descriptor por cada dirección). Una hoja CUE de la que no
+   se eligieron todos los BIN se rechaza con los nombres que faltan. La copia aparece como un paso de la misma barra de
+   progreso.
 3. **Extraer.** Desde ahí es el flujo de PC sobre la copia: identificar, extraer, cocinar `base.pak`, los mismos
    errores (otra región, no es el juego, una imagen dañada) y los mismos resultados.
-4. **Limpiar.** Al terminar la lectura, bien o mal, se borra la copia: ocupa lo mismo que el disco. El registro de
+4. **Escribir.** El resultado cocinado se escribe en `files/content` con `DirectStorage` (hashes, diario, vuelta
+   atrás: [android-launcher-bridge.md](android-launcher-bridge.md#escritura-del-contenido-directstorage)).
+5. **Limpiar.** Al terminar la lectura, bien o mal, se borra la copia: ocupa lo mismo que el disco. El registro de
    instalación la sigue nombrando, así que cuando un `dwx` nuevo tiene que volver a leer el disco el launcher muestra
    el aviso de PC de que el disco se movió, y el jugador lo vuelve a elegir.
 
 ## Dónde viven los archivos
 
 Todo está en el almacenamiento interno de la app (`Context.getFilesDir()`, privado y borrado con ella).
-`MainActivity` pasa las carpetas a Rust por el entorno antes de que arranque el launcher (`DWE_ANDROID_FILES` y
-`DWE_ANDROID_LIBS`), así que encontrarlas no necesita JNI.
+`MainActivity` pasa las carpetas a Rust por el entorno antes de que arranque el launcher (`DWE_ANDROID_FILES`,
+`DWE_ANDROID_LIBS` y `DWE_ANDROID_GAME`), así que encontrarlas no necesita JNI. La carpeta de datos del launcher **es**
+la propia `files/` (no una carpeta `dwe/` dentro), de modo que launcher y juego ven la misma estructura y una
+instalación que ya tenía los datos del juego los conserva (decisión del 2026-11-30, véase la página del puente).
 
 | Ruta (dentro de `files/`) | Qué |
 |---|---|
-| `settings.json` | Los ajustes del launcher |
-| `dwe/` | La carpeta de datos del launcher, fija en Android (la opción de PC de moverla se oculta) |
-| `dwe/content/base.pak` | El contenido extraído del jugador, cocinado (ADR 0017) |
-| `dwe/content/install.yaml` | El registro de instalación: la versión del extractor y el disco del que se leyó |
-| `dwe/logs/launcher.log` | El registro del launcher; la salida de `dwx` también va ahí |
-| `dwe/addons/` | Los add-ons instalados |
-| `disc/` | La copia del disco mientras se lee |
+| `config/indie-modding-games/dwe-launcher/settings.json` | Los ajustes del launcher (y el estado de add-ons y de la clave de la beta) |
+| `content/base.pak` | El contenido extraído del jugador, cocinado (ADR 0017) |
+| `content/install.yaml` | El registro de instalación: la versión del extractor y el disco del que se leyó |
+| `packs/` | Los paquetes del equipo, copiados del APK por `DweActivity` |
+| `logs/launcher.log` | El registro del launcher; la salida de `dwx` también va ahí |
+| `saves/`, `settings.yaml` | Lo propio del juego |
+| `tmp/disc/`, `stage/`, `retired/` | El trabajo del launcher mientras se lee y se escribe un disco |
+| `game.running` | El bloqueo del juego: su pid mientras corre |
 
 ## Traspaso al juego
 
-El juego aún no está en el APK. Cuando llegue, será una actividad de esta misma app, así que leerá
-`files/dwe/content` directamente. El contrato:
+El juego es una actividad de esta misma app, así que lee `files/content` directamente. El contrato:
 
-- **Descubrimiento.** La actividad del juego declara un intent filter con la acción
+- **Descubrimiento.** La actividad del juego (`DweActivity`) declara un intent filter con la acción
   `org.indiemoddinggames.dwe.action.PLAY` y la categoría `DEFAULT`. `MainActivity` la busca en su propio paquete
-  (`setPackage`) al arrancar y se lo dice al launcher con `DWE_ANDROID_GAME` (`1` si la encuentra).
-- **Jugar.** Con el juego encontrado, *Jugar* arranca esa actividad con el extra de tipo array de cadenas
-  `org.indiemoddinggames.dwe.extra.ARGS`: la línea de órdenes que el launcher de PC pasa a `dwe-game`, es decir
-  `--content <files>/dwe/content`, las opciones gráficas que eligió el jugador y `--mods <pack>` cuando las imágenes
-  propias están activas. El juego guarda sus partidas y ajustes por su cuenta, como en PC.
+  (`setPackage`) al arrancar y se lo dice al launcher con `DWE_ANDROID_GAME` (`1` si la encuentra **y** `libdwe-game.so`
+  está en la carpeta de bibliotecas: un APK de la CI lleva solo el launcher y `dwx`).
+- **Jugar.** Con el juego encontrado, *Jugar* (`GamePlugin.launchGame`) arranca esa actividad con el extra de tipo array
+  de cadenas `org.indiemoddinggames.dwe.extra.ARGS`: la línea de órdenes que el launcher de PC pasa a `dwe-game`, es
+  decir `--content <files>/content`, las opciones gráficas que eligió el jugador (o las del preajuste automático) y los
+  argumentos extra. `DweActivity.getArguments()` entrega ese array al `main` del juego. El juego guarda sus partidas y
+  ajustes por su cuenta, como en PC.
 - **Sin el juego.** *Jugar* se sustituye por un botón desactivado *Aún no disponible en este dispositivo* y un aviso
   dice que el disco está leído y guardado. Instalar desde el disco sigue funcionando, así que el contenido espera al
   juego.
-- **Salida.** El juego cuenta sus problemas en su propio registro; el launcher lee `files/dwe/logs/game.log` como en
-  PC cuando el juego escribe ahí.
+- **Al arrancar el juego** (`apps/game/src/launcher_hand_off.cpp`): un contenido que falta, o de otra versión del
+  extractor, devuelve al jugador al launcher; si no, las imágenes propias del jugador (Ajustes > Imágenes) se suman a
+  los mods y se pide a la pantalla la frecuencia de refresco elegida en el launcher.
+- **Salida.** El juego cuenta sus problemas en su propio registro; al salir vuelve al launcher (`RestartActivity`).
 
 Un juego publicado como otro paquete podría usar la misma acción sin `setPackage`, pero no podría leer el
-almacenamiento privado del launcher: necesitaría un permiso de `FileProvider` sobre `dwe/content`. Un solo APK lo
-evita.
+almacenamiento privado del launcher: necesitaría un permiso de `FileProvider` sobre `content`. Un solo APK lo evita.
+
+### Las elecciones del launcher en `settings.yaml`
+
+El launcher escribe algunas elecciones del jugador en el `settings.yaml` del juego, y el juego las lee al empezar
+(`apps/game/src/launcher_choices/`). Una clave que falta deja el valor por defecto.
+
+| Clave | Valores | Por defecto | Qué hace el juego |
+|---|---|---|---|
+| `fps_limit` | `0` (ninguno), `30`, `60`; cualquier otro es ninguno | ninguno | Espera el resto de cada fotograma |
+| `low_power` | `true`, `false` | apagado | Limita los fotogramas a 30 |
+| `refresh_rate` | `0` (elige el sistema), `60`, `120`; cualquier otro es `0` | `0` | Pide esa frecuencia a Android |
+| `touch_scale` | porcentaje, entre 70 y 130 | 100 | Tamaño de los botones en pantalla |
+| `touch_opacity` | porcentaje, entre 30 y 100 | 100 | Opacidad de los botones en pantalla |
+| `launcher_auto_start`, `launcher_download_on_notice` | `true`, `false` | sin escribir | Solo se conservan, para que el juego no las pierda al guardar el archivo |
+
+Hoy ninguna página del launcher escribe `refresh_rate`, `touch_scale` ni `touch_opacity`: el juego las aplica solo
+cuando el archivo las tiene.
+
+## La activity del juego (`apps/game/android`)
+
+`DweActivity` es la activity de SDL, a la que se le dice qué biblioteca tiene el juego (`dwe-game`; SDL va enlazado
+dentro de forma estática, como en las otras plataformas) y que su punto de entrada es el `main` del propio juego (SDL
+busca `SDL_main` por defecto). Es una fachada delgada: cada tarea vive en su propia clase del mismo paquete.
+
+| Clase | Tarea |
+|---|---|
+| `DweActivity` | Ciclo de vida, enganches de SDL y los métodos que el juego llama por JNI |
+| `PackInstaller` | Copia `assets/packs` del APK a `files/packs/` |
+| `GameLock` | Escribe y borra `files/game.running` |
+| `OrientationPolicy` | Elige la orientación que SDL puede pedir |
+| `SensorSubscription` | Base de los dos oyentes de sensores: se registran al reanudar y se dan de baja al pausar |
+| `HingeSensor` | El ángulo de la bisagra de un plegable |
+| `ShakeDetector` | Cuenta las sacudidas del teléfono |
+| `BatteryStatus` | El nivel de batería para el icono de la esquina del juego |
+| `WindowSettings` | Pantalla completa y la frecuencia de refresco preferida |
+| `Streams` | El único bucle de copia (sincronizado a disco) y archivos de texto pequeños |
+| `DweConstants` | Valores compartidos con el launcher y el juego: la etiqueta del log, `game.running`, `packs` |
+| `RestartActivity` | Vuelve al launcher cuando el juego termina |
+
+El juego los llama por nombre y firma JNI (`apps/game/src/android/activity_methods.hpp`), así que renombrar uno rompe
+el juego sin aviso. Cada llamada pasa por `callActivity` (`android/android_activity.cpp`), que guarda la clase de la
+actividad como referencia global y el id de cada método tras la primera búsqueda (ambos valen en cualquier hilo; el
+`JNIEnv` se pide a SDL en cada llamada, porque es por hilo), limpia cualquier excepción de Java y libera sus
+referencias locales. Una llamada fallida da lo que leen los sensores sin bisagra ni batería
+(`android/sensor_fallbacks.hpp`); fuera de Android cada llamada dice que no hay actividad:
+
+| Método | Firma | Respuesta |
+|---|---|---|
+| `tick` | `()V` | Una vibración corta al pulsar un botón táctil |
+| `foldAngle` | `()F` | Grados, 180 abierto del todo y 0 cerrado; -1 sin sensor de bisagra |
+| `shakeCount` | `()I` | Sacudidas desde que arrancó la app |
+| `batteryState` | `()I` | Carga en porcentaje, más 1000 mientras carga; -1 si no se sabe |
+| `setPreferredRefreshRate` | `(Ljava/lang/String;)Ljava/lang/String;` | `""` si se pidió, si no el problema |
+| `restartToLauncher` | `()Ljava/lang/String;` | `""` si se lanzó, si no el problema |
+
+- **Packs.** El juego lee archivos, así que antes de que arranque SDL los packs se copian a `files/packs/`, donde los
+  busca `content::teamPacksCandidates`. La copia se salta mientras `files/packs/.installed` guarde el
+  `lastUpdateTime` del APK, que cambia con cada instalación o actualización. Se borran los packs que traía un APK
+  anterior y este ya no. Cada pack se escribe en `<nombre>.partial`, se sincroniza y se renombra, así que una copia
+  cortada o un apagón nunca deja medio pack bajo un sello válido. Si la copia falla el juego arranca igual y su
+  pantalla de primer arranque dice qué falta; la causa queda en logcat.
+- **Cerrojo.** `files/game.running` guarda el pid del proceso del juego mientras corre. Se toma antes de reescribir
+  los packs, así que el launcher (otro proceso de la app) nunca sustituye contenido ni packs bajo un juego en marcha;
+  `android_content.rs` comprueba que el pid siga siendo el proceso `:game` de la app, así que el cerrojo que deja un
+  proceso matado no cuenta.
+- **Fin del proceso.** Cuando la activity termina se mata su proceso: un proceso en caché arrancaría la siguiente
+  partida con los estáticos del motor de esta.
+- **Volumen.** Las teclas de volumen mueven el volumen multimedia, no el del timbre.
+- **Orientación.** Un teléfono, o la pantalla exterior de un plegable, se juega solo en horizontal (en cualquiera de
+  los dos sentidos, nunca en vertical); una tableta o un plegable abierto gira libremente. La regla mira la pantalla
+  entera (lado corto por debajo de 600 dp es pequeña), no la ventana: una ventana con bandas en la pantalla interior
+  de un plegable se bloquearía en horizontal para siempre. SDL pide sus orientaciones en cada cambio de superficie,
+  así que la regla sustituye lo que pida, y un cambio de configuración (plegar o desplegar) la vuelve a aplicar.
+- **Bisagra.** El ángulo deja al juego reconocer la postura de DS (medio abierto, juego arriba, panel abajo). Es un
+  sensor de cambios: tras una pausa se queda el ángulo anterior hasta que la bisagra se mueve.
+- **Sacudida.** Sacudir carga el remate de combate (el machaqueo de L1/R1). Un filtro de paso bajo quita la gravedad
+  del acelerómetro; cuenta un tirón por encima de 7 m/s², como mucho uno cada 120 ms.
+- **Batería.** Se lee de la difusión fija `ACTION_BATTERY_CHANGED`, así que no se registra ningún receptor.
+- **Pantalla completa.** Las barras del sistema se ocultan cada vez que la ventana gana el foco (deslizar desde el
+  borde las muestra un momento); el juego dibuja bajo el recorte de la cámara (`layoutInDisplayCutoutMode` del tema).
+- **Frecuencia de refresco.** 60 o 120 Hz, o 0 para que el sistema vuelva a elegir. Es una preferencia: una pantalla
+  sin esa frecuencia mantiene la suya.
+- **Vuelta al launcher.** `RestartActivity` corre en su propio proceso (`:restart`) con un tema transparente. El juego
+  guarda, la lanza con su pid y termina; ella consulta `/proc/<pid>` cada 100 ms y detiene el juego a los 4 s si sus
+  hilos de audio o red lo retienen, después trae al frente la activity de inicio de la app con `REORDER_TO_FRONT` (no
+  `CLEAR_TASK`: el proceso y la página del launcher siguen como los dejó el jugador) y mata su propio proceso.
 
 ## Qué es solo de escritorio
 
 | Función de PC | En Android |
 |---|---|
-| Descargar, actualizar y volver atrás el juego | Oculto: no hay paquetes del juego para Android que descargar; el juego vendrá en el APK |
+| Descargar, actualizar y volver atrás el juego | Oculto: no hay paquetes del juego para Android que descargar; el juego va en el APK |
 | Que el launcher se actualice solo | Oculto: el APK se actualiza entero, fuera del launcher |
-| La comprobación de la GPU, los pasos gráficos, el modo de arranque y las páginas de controladores | Oculto: arrancan el juego como otro programa; el juego comprueba su GPU por su cuenta |
-| Argumentos y variables de entorno extra para el juego | Oculto |
-| Mover la carpeta de datos, abrir la carpeta de registros | Oculto: el almacenamiento es privado y fijo |
+| La comprobación de la GPU, los pasos gráficos, el modo de arranque y las páginas de controladores | Sustituido: la versión de Vulkan que declara el teléfono y el nombre de su GPU dan la comprobación, y un preajuste gráfico automático (`graphics_preset/`) las opciones; sin páginas de controladores ni pasos |
+| Argumentos y variables de entorno extra para el juego | Los argumentos llegan al juego; las variables de entorno no (el juego arranca por un intent) |
+| Mover la carpeta de datos, abrir la carpeta de registros | Desactivado: el almacenamiento es privado y fijo |
 | La clave de la beta guardada en el llavero del sistema por launchers antiguos | No se lee: Android no tiene ese llavero; funciona una clave incluida en el launcher |
 | Noticias, la búsqueda de versiones, los ajustes, los idiomas | Como en PC |
 | Add-ons | Se listan, se activan y desactivan y funcionan como en PC; instalar uno desde un archivo necesita la misma copia que el disco y llega después |
@@ -103,6 +201,10 @@ no aplica. Cada texto nuevo está en los nueve idiomas.
 `.github/workflows/android.yml` genera el APK en los runners de GitHub; los contenedores del proyecto no tienen el SDK
 de Android. Se ejecuta con cada push a `main` que toque el launcher, `dwx` o sus bibliotecas, y a mano (`workflow_dispatch`):
 
+Allí solo se compilan el launcher y `dwx`. `scripts/android.sh` compila la app entera en la máquina de quien desarrolla
+(la biblioteca del motor, los paquetes cocinados y el `dwx` del teléfono, preparados por `scripts/stage_android_game.sh`),
+así que el APK de la CI no lleva juego.
+
 1. **dwx** (un trabajo por ABI): el NDK y dos triplets propios de vcpkg (`arm64-android-libcxx`,
    `x64-android-libcxx`) compilan solo `dwx` y las bibliotecas que necesita (`DWE_DWX_ONLY`, con el manifiesto
    `tooling/android/vcpkg.json`): `core`, `assets`, `scene`, `field` (las reglas de mapa que lee la comprobación de alcance), `formats`, libyaml, EnTT, glm, lodepng, cgltf, zstd, Opus, libopusenc,
@@ -111,20 +213,71 @@ de Android. Se ejecuta con cada push a `main` que toque el launcher, `dwx` o sus
    (`tauri android build --debug`) con `libdwx.so` en `jniLibs`, firmado con la clave de depuración y sin la información de depuración de Rust. Un APK por ABI
    (`arm64-v8a`, `x86_64`) forma el artefacto `dwe-android-launcher`.
 
+### La compilación de desarrollo (`scripts/android.sh`)
+
+`scripts/android.sh` es la entrada (comandos `doctor`, `build`, `package`, `install`, `run`, `log` y `all`, el de
+por defecto; `--help` lista las opciones). Sus partes viven en `scripts/android/`, un archivo por tarea:
+
+| Archivo | Tarea |
+|---|---|
+| `lib.sh` | Constantes (paquete, activity, preset, ABI, rutas) y búsqueda de herramientas: SDK, NDK, `llvm-strip`, `dwx` del equipo, CLI de Tauri, el APK más nuevo, el cerrojo de compilación |
+| `doctor.sh` | La comprobación de herramientas: una tabla de filas etiqueta, sonda, necesidad y pista que recorre un solo bucle |
+| `build.sh` | `cmake --build` de `game` y `dwx_cli` |
+| `package.sh` | Prepara las fuentes, el `dwx` del teléfono y el juego, ejecuta `tauri android build` y comprueba el APK |
+| `device.sh` | Elige el teléfono, instala, arranca y lee su registro |
+| `build_dwx.sh` | La compilación de `dwx` de la CI en la imagen de desarrollo |
+
+`scripts/stage_android_game.sh` también carga `lib.sh`. De qué protegen los scripts:
+
+- cmake quiere el NDK en la forma del sistema (`C:\...` en Windows) y el empaquetador en la del shell (`/c/...`);
+  se desactiva la reescritura de rutas de Git Bash (`MSYS_NO_PATHCONV`) para que las rutas reales de Windows lleguen
+  a las herramientas del SDK.
+- Una compilación que falla en silencio dejaría el APK viejo: cada paso falla en voz alta, y el APK tiene que ser más
+  nuevo que la biblioteca del motor, su Java, los packs preparados y las fuentes del launcher.
+- Dos compilaciones a la vez se rompen entre sí: `build/android.lock` deja correr una.
+- Solo instala el paquete de esta app, encima de sí mismo (`adb install -r`): nunca borra datos ni desinstala. Los
+  paquetes antiguos de este trabajo (`com.indiemoddinggames.dwe`, `org.indie_modding_games.dwe_launcher`) no se tocan.
+- Sin dispositivo listado busca la depuración inalámbrica por mDNS, cuyo puerto cambia.
+- El CLI de Tauri es `cargo tauri`, `tauri` en el `PATH`, `DWE_TAURI_CLI=<ruta>` o `~/.dwe-tools/tauri-cli`
+  (`npm install @tauri-apps/cli@2`); la tarea de Rust de Gradle ejecuta `tauri` por nombre, así que un CLI hallado
+  por ruta se pone en el `PATH`. Cargo necesita el destino `aarch64-linux-android`.
+- Entorno: `ANDROID_HOME` / `ANDROID_SDK_ROOT` (o la carpeta de Android Studio), `DWE_ANDROID_NDK` /
+  `ANDROID_NDK_HOME` (si no, el NDK más nuevo del SDK), `VCPKG_ROOT`, `ANDROID_SERIAL`, `DWE_DWX`.
+- El launcher ejecuta su propio `dwx`: el del teléfono, sin símbolos, va a `jniLibs` como `libdwx.so` (una app solo
+  puede ejecutar programas de su carpeta de bibliotecas) y su versión del extractor a `assets/EXTRACTOR_VERSION`. Las
+  fuentes del launcher se copian del pack del juego. Nada de eso está versionado (`gen/android/app/.gitignore`).
+
 ## El NDK y C++26
 
 `dwx` es C++26 compilado con Clang y libc++ 22 en PC ([ADR 0002](../adr/0002-cpp26.md)). El NDK trae su propio
 Clang y su libc++ de una misma revisión de LLVM; se usa el **NDK r30** (`30.0.16248370`, LLVM `clang-r574158c`, la
 rama de desarrollo de LLVM 22), con `c++_static` (libc++ enlazada dentro de `libdwx.so`, como libc++ se enlaza
-estática en Linux y macOS), Android 10 (API 29) como mínimo y páginas de 16 KB. Cuando va por detrás de lo que usa el
+estática en Linux y macOS), Android 13 (API 33) como mínimo de la app (el del juego) y páginas de 16 KB. Cuando va por detrás de lo que usa el
 código, en este orden: un shim pequeño en `core`, como el que el motor tiene para `std::from_chars` de coma flotante
 con la libc++ antigua de Apple (`core/number_text.hpp`); un NDK más nuevo; o nuestro propio Clang y libc++ compilados
 para Android contra el sysroot del NDK, como hace `scripts/package/macos_cross_libs.sh` para los Mac Intel.
+
+La parte de CMake vive en `tooling/cmake/toolchains/android-ndk-libcxx.cmake`, compartida por los presets del motor
+y el triplete `arm64-android-libcxx`:
+
+- `tooling/cmake/find_android_ndk.cmake` busca el NDK: `DWE_ANDROID_NDK`, luego `ANDROID_NDK_HOME`, luego el NDK más
+  nuevo del SDK (`ANDROID_HOME`, `ANDROID_SDK_ROOT` o la carpeta de Android Studio en Windows). Se detiene con un
+  mensaje claro antes de que la detección de compiladores de CMake o de vcpkg falle con otro que no tiene que ver, y
+  exporta `ANDROID_NDK_HOME`, que lee el toolchain de Android del propio vcpkg.
+- Para un port de vcpkg el toolchain hace lo que hace `scripts/toolchains/android.cmake` de vcpkg, porque vcpkg no
+  pasa `VCPKG_ROOT` al proceso que compila un port. El ABI sale del triplete y el nivel de API de su
+  `VCPKG_CMAKE_SYSTEM_VERSION`. El ensamblador de los ports (el código NEON de aom) se compila con el Clang del NDK,
+  que no trae un `as` suelto; `find_library` ignora la carpeta `lib` del propio NDK; y las opciones del triplete
+  llegan a los proyectos de prueba de compilación.
+- La compilación propia del motor no tiene triplete: el toolchain fija `arm64-v8a` y la API 33 (el motor llama
+  directamente a funciones de Vulkan 1.3, que el `libvulkan.so` del NDK exporta desde ese nivel).
+- El triplete arm64 añade `-ffile-prefix-map` para dejar fuera de los programas la carpeta de la máquina que compila,
+  salvo si esa carpeta tiene un espacio: la opción llega al compilador sin comillas y se partiría.
 
 ## Versiones y dispositivos
 
 | Elemento | Elección | Por qué |
 |---|---|---|
 | ABI | `arm64-v8a`; `x86_64` para el emulador | Los teléfonos son ARM de 64 bits; el emulador de la CI es x86_64 |
-| Android mínimo | API 29 (Android 10) | La regla de que solo la carpeta de bibliotecas puede tener programas (W^X) está asentada desde la API 29, y `posix_spawn` está en bionic desde la API 28 |
+| Android mínimo | API 33 (Android 13) | El juego necesita Vulkan 1.3, que traen los teléfonos con Android 13. El launcher solo funcionaría desde la API 29 (la regla de que solo la carpeta de bibliotecas puede tener programas está asentada ahí, y `posix_spawn` está en bionic desde la API 28): la API 29 de la ADR 0027 es la del launcher solo |
 | Objetivo | API 37 | La más nueva, como la pone la plantilla de Tauri; las tiendas piden al menos la 35 |

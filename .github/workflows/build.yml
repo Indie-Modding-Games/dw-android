@@ -8,12 +8,17 @@ on:
     paths:
       - apps/launcher/**
       - apps/dwx/**
+      - android/**
       - packages/engine/**
       - packages/formats/**
+      - packages/game/field/**
       - packages/vendor/**
       - tooling/android/**
+      - tooling/cmake/**
+      - tooling/triplets/**
       - scripts/android/**
       - CMakeLists.txt
+      - CMakePresets.json
       - .github/workflows/android.yml
   workflow_dispatch:
 
