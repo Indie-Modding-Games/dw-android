@@ -1,0 +1,223 @@
+name: Android
+
+# The Android launcher (docs/architecture/android.md): dwx cross-compiled with the NDK, the launcher
+# built with Tauri around it, one debug-signed APK.
+on:
+  push:
+    branches: [main]
+    paths:
+      - apps/launcher/**
+      - apps/dwx/**
+      - packages/engine/**
+      - packages/formats/**
+      - packages/vendor/**
+      - tooling/android/**
+      - scripts/android/**
+      - CMakeLists.txt
+      - .github/workflows/android.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  # The development image in GitHub's container registry.
+  packages: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NDK_VERSION: 30.0.16248370
+  TAURI_CLI_VERSION: 2.12.6
+
+jobs:
+  dwx:
+    name: dwx (${{ matrix.abi }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - abi: arm64-v8a
+            preset: android-arm64-dwx
+          - abi: x86_64
+            preset: android-x64-dwx
+    env:
+      GH_TOKEN: ${{ github.token }}
+      DWE_CCACHE_SIZE: 1G
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost /usr/share/swift \
+            /usr/local/lib/node_modules /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Cache folders
+        run: |
+          echo "DWE_CACHE_DIR=$RUNNER_TEMP/vcpkg-cache" >> "$GITHUB_ENV"
+          echo "DWE_CCACHE_DIR=$RUNNER_TEMP/ccache" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v4
+
+      - name: NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" >/dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+          cat "$ANDROID_HOME/ndk/$NDK_VERSION/source.properties"
+
+      - name: Development image
+        run: scripts/ci/image.sh dev
+
+      - name: Restore the vcpkg binary cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/vcpkg-cache
+          key: vcpkg-android-${{ matrix.abi }}-${{ hashFiles('tooling/android/vcpkg.json', 'tooling/vcpkg-ports/**', 'tooling/triplets/**', '.devcontainer/Dockerfile') }}-${{ github.run_id }}
+          restore-keys: |
+            vcpkg-android-${{ matrix.abi }}-${{ hashFiles('tooling/android/vcpkg.json', 'tooling/vcpkg-ports/**', 'tooling/triplets/**', '.devcontainer/Dockerfile') }}-
+            vcpkg-android-${{ matrix.abi }}-
+
+      - name: Restore the compiler cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ccache-android-${{ matrix.abi }}-${{ github.run_id }}
+          restore-keys: ccache-android-${{ matrix.abi }}-
+
+      - name: Build
+        id: build
+        run: scripts/android/build_dwx.sh "${{ matrix.preset }}" "$RUNNER_TEMP/libs/${{ matrix.abi }}"
+
+      # Saved even when the build fails, so the next run starts from the ports that were built.
+      - name: Save the vcpkg binary cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/vcpkg-cache
+          key: vcpkg-android-${{ matrix.abi }}-${{ hashFiles('tooling/android/vcpkg.json', 'tooling/vcpkg-ports/**', 'tooling/triplets/**', '.devcontainer/Dockerfile') }}-${{ github.run_id }}
+
+      - name: Save the compiler cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ccache-android-${{ matrix.abi }}-${{ github.run_id }}
+
+      - name: Show the logs of a failed vcpkg step
+        if: failure()
+        run: |
+          find build -path '*vcpkg_buildtrees*' -name '*.log' -size +0 \
+            \( -name '*-err.log' -o -name 'config-*-out.log' -o -name 'install-*-out.log' \) 2>/dev/null \
+            | head -20 | while read -r log; do
+            echo "::group::$log"
+            tail -n 80 "$log"
+            echo "::endgroup::"
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dwx-${{ matrix.abi }}
+          path: ${{ runner.temp }}/libs/${{ matrix.abi }}
+          retention-days: 7
+
+  apk:
+    needs: dwx
+    # Built even when a dwx job failed, so the launcher's own problems show in the same run.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Android SDK and NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" >/dev/null
+          echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+
+      - name: Rust Android targets
+        run: rustup target add aarch64-linux-android x86_64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/launcher/src-tauri
+          key: android
+
+      - name: Tauri CLI
+        run: npm install -g "@tauri-apps/cli@$TAURI_CLI_VERSION"
+
+      # The Gradle project is kept in the repository; a branch without it gets a fresh one, uploaded so it can be
+      # committed.
+      - name: Gradle project
+        working-directory: apps/launcher
+        run: |
+          if [[ ! -d src-tauri/gen/android ]]; then
+            tauri android init --ci
+            echo "DWE_NEW_GRADLE_PROJECT=1" >> "$GITHUB_ENV"
+          fi
+
+      - name: Upload the new Gradle project
+        if: env.DWE_NEW_GRADLE_PROJECT == '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: launcher-gradle-project
+          path: |
+            apps/launcher/src-tauri/gen/android
+            !apps/launcher/src-tauri/gen/android/**/build
+            !apps/launcher/src-tauri/gen/android/.gradle
+          retention-days: 7
+
+      # What scripts/launcher.sh writes before a build: the UI's fonts and the bundle's notices.
+      - name: Fonts and notices
+        run: |
+          fonts=content/packs/game/ui/fonts
+          mkdir -p apps/launcher/ui/fonts apps/launcher/src-tauri/notices
+          cp "$fonts/noto_sans_regular.ttf" "$fonts/noto_sans_bold.ttf" "$fonts/noto_sans_license.txt" apps/launcher/ui/fonts/
+          cp LICENSE apps/launcher/src-tauri/notices/LICENSE
+          (cd apps/launcher/src-tauri && python3 ../../../scripts/package/third_party_notices.py launcher \
+            --manifest-path Cargo.toml --target aarch64-linux-android \
+            --extra "Noto Sans (the font)=../ui/fonts/noto_sans_license.txt" \
+            --out notices/THIRD_PARTY_NOTICES.txt)
+
+      - name: Download dwx
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          pattern: dwx-*
+          path: ${{ runner.temp }}/libs
+
+      - name: dwx in the APK
+        run: |
+          for abi in arm64-v8a x86_64; do
+            [[ -f "$RUNNER_TEMP/libs/dwx-$abi/libdwx.so" ]] || { echo "::warning::no dwx for $abi"; continue; }
+            mkdir -p "apps/launcher/src-tauri/gen/android/app/src/main/jniLibs/$abi"
+            cp "$RUNNER_TEMP/libs/dwx-$abi/libdwx.so" "apps/launcher/src-tauri/gen/android/app/src/main/jniLibs/$abi/"
+          done
+
+      # A debug APK, signed with the debug key, without the Rust debug info that made it 140 MB; one
+      # APK per ABI.
+      - name: Build the APK
+        working-directory: apps/launcher
+        env:
+          CARGO_PROFILE_DEV_DEBUG: "0"
+          CARGO_PROFILE_DEV_STRIP: symbols
+        run: tauri android build --ci --debug --apk --split-per-abi --target aarch64 x86_64
+
+      - name: Gather the APK
+        run: |
+          mkdir -p "$RUNNER_TEMP/apk"
+          find apps/launcher/src-tauri/gen/android/app/build/outputs/apk -name '*.apk' -exec cp {} "$RUNNER_TEMP/apk/" \;
+          ls -l "$RUNNER_TEMP/apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dwe-android-launcher
+          path: ${{ runner.temp }}/apk
+          retention-days: 14
