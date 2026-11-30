@@ -14,7 +14,7 @@ contenido y el lado del juego.
 |---|---|---|
 | Launcher | `MainActivity`, la actividad de Tauri con la UI web del launcher | `apps/launcher` (el mismo crate que en PC, compilado como `libdwe_launcher.so`) |
 | Lector de discos | `libdwx.so`: el programa `dwx` con nombre de biblioteca, uno por ABI | `apps/dwx`, compilado con el NDK |
-| Juego | `DweActivity` (SDL, proceso `:game`) con `libdwe-game.so` y los paquetes del equipo | `apps/game`, preparado por `scripts/stage_android_game.sh`; un APK de la CI no lleva nada de eso |
+| Juego | `DweActivity` (SDL, proceso `:game`) con `libdwe-game.so` y los paquetes del equipo | `apps/game`, preparado por `scripts/stage_android_game.sh` |
 
 Android solo deja que una app ejecute programas desde su propia carpeta de bibliotecas, así que `dwx` va empaquetado
 como `lib/<abi>/libdwx.so` y el APK mantiene sus bibliotecas extraídas (`useLegacyPackaging`). Android lo instala en
@@ -75,7 +75,8 @@ El juego es una actividad de esta misma app, así que lee `files/content` direct
 - **Descubrimiento.** La actividad del juego (`DweActivity`) declara un intent filter con la acción
   `org.indiemoddinggames.dwe.action.PLAY` y la categoría `DEFAULT`. `MainActivity` la busca en su propio paquete
   (`setPackage`) al arrancar y se lo dice al launcher con `DWE_ANDROID_GAME` (`1` si la encuentra **y** `libdwe-game.so`
-  está en la carpeta de bibliotecas: un APK de la CI lleva solo el launcher y `dwx`).
+  está en la carpeta de bibliotecas: un APK compilado sin el juego, como una ejecución a mano de la CI cuya compilación
+  del juego falló, lleva solo el launcher y `dwx`).
 - **Jugar.** Con el juego encontrado, *Jugar* (`GamePlugin.launchGame`) arranca esa actividad con el extra de tipo array
   de cadenas `org.indiemoddinggames.dwe.extra.ARGS`: la línea de órdenes que el launcher de PC pasa a `dwe-game`, es
   decir `--content <files>/content`, las opciones gráficas que eligió el jugador (o las del preajuste automático) y los
@@ -198,20 +199,74 @@ no aplica. Cada texto nuevo está en los nueve idiomas.
 
 ## Compilación
 
-`.github/workflows/android.yml` genera el APK en los runners de GitHub; los contenedores del proyecto no tienen el SDK
-de Android. Se ejecuta con cada push a `main` que toque el launcher, `dwx` o sus bibliotecas, y a mano (`workflow_dispatch`):
+`.github/workflows/android.yml` genera los APK en los runners de GitHub; los contenedores del proyecto no tienen el SDK
+de Android. No tiene disparador propio en `main`: `release.yml` lo llama (`workflow_call`) en cada release cuyos APK
+cambiaron, así que un merge los compila una sola vez, y *Actions → Android → Run workflow* los compila a mano.
 
-Allí solo se compilan el launcher y `dwx`. `scripts/android.sh` compila la app entera en la máquina de quien desarrolla
-(la biblioteca del motor, los paquetes cocinados y el `dwx` del teléfono, preparados por `scripts/stage_android_game.sh`),
-así que el APK de la CI no lleva juego.
+El APK de la CI es la app entera, como la compila `scripts/android.sh` en la máquina de quien desarrolla: el launcher,
+la biblioteca del motor, el `dwx` del teléfono y los paquetes del equipo cocinados. Cada trabajo de compilación ejecuta
+`scripts/android/build_ci.sh <preset>` en la imagen de desarrollo, con su propia caché binaria de vcpkg y su caché del
+compilador (`vcpkg-android-<abi>-`, `ccache-android-<abi>-`; las copias más viejas se borran, así que queda una por
+trabajo):
 
-1. **dwx** (un trabajo por ABI): el NDK y dos triplets propios de vcpkg (`arm64-android-libcxx`,
-   `x64-android-libcxx`) compilan solo `dwx` y las bibliotecas que necesita (`DWE_DWX_ONLY`, con el manifiesto
-   `tooling/android/vcpkg.json`): `core`, `assets`, `scene`, `field` (las reglas de mapa que lee la comprobación de alcance), `formats`, libyaml, EnTT, glm, lodepng, cgltf, zstd, Opus, libopusenc,
-   KTX, AV1 y Lua.
-2. **apk**: JDK 17, el SDK de Android, los targets de Rust para Android y la CLI de Tauri compilan el launcher
-   (`tauri android build --debug`) con `libdwx.so` en `jniLibs`, firmado con la clave de depuración y sin la información de depuración de Rust. Un APK por ABI
-   (`arm64-v8a`, `x86_64`) forma el artefacto `dwe-android-launcher`.
+1. **build** (tres trabajos en paralelo):
+   - `arm64-v8a` y `x86_64` (presets `android-arm64-game`, `android-x64-game`): el NDK y los triplets propios de vcpkg
+     `arm64-android-libcxx` y `x64-android-libcxx` compilan `libdwe-game.so` y el `dwx` del teléfono (targets `game` y
+     `dwx_cli`, con `DWE_PACKAGE`, el manifiesto raíz con SDL3 y el resto de las bibliotecas del juego). Las
+     herramientas del host (slangc para los shaders) salen del triplete `x64-linux-libcxx-release`.
+   - `host` (preset `linux-dwx`): un `dwx` para el runner, `DWE_DWX_ONLY` con el manifiesto `tooling/android/vcpkg.json`,
+     cocina los paquetes del equipo en archivos `.pak` (`scripts/package/cook_team_packs.sh`); no llevan nada leído de un
+     disco, así que los mismos bytes sirven para los dos ABI.
+2. **apk**: `scripts/stage_android_game.sh <build> <abi>` prepara para cada ABI `libdwe-game.so` y `libdwx.so` sin
+   símbolos en `jniLibs/<abi>`, y los paquetes y `EXTRACTOR_VERSION` en los assets. Después JDK 17, el SDK de Android,
+   los targets de Rust para Android y la CLI de Tauri compilan el launcher (`tauri android build --debug`) alrededor,
+   firmado con la clave de depuración y sin la información de depuración de Rust.
+   Como los launchers de los ordenadores, lleva la pasarela de la beta, la clave de la beta, los enlaces y la clave pública que
+   comprueba los paquetes del equipo (las variables del repositorio y `DWE_BETA_KEY`), y un paso comprueba que estén en
+   `libdwe_launcher.so`. Un APK por ABI forma el artefacto `launcher-android`:
+   `dwe-launcher_<versión del launcher>_android-arm64.apk` y `dwe-launcher_<versión del launcher>_android-x86_64.apk`.
+
+### En las releases
+
+Cada release (`release.yml`, docs/es/modules/apps/launcher.md) lleva los dos APK, cada uno con su `.sig` como los demás
+archivos del launcher, y promoverla a la release estable los conserva. Plan decide con
+`scripts/ci/launcher_reuse.sh --android` si se compilan de nuevo: solo cuando cambió algo de lo que se compilan desde la
+release anterior (el launcher, los paquetes del juego y de `dwx` con todo aquello de lo que dependen, como los lista
+`scripts/packages.py inputs 'game...' 'dwx...'` sin sus pruebas, el contenido, los archivos de la toolchain, la imagen de
+desarrollo, los scripts de Android, `android.yml` o `release.yml`), o cuando esa release no los tiene o no llevan los
+valores de esta ejecución. Si no, se publican otra vez sus APK tal cual. Como los APK llevan el juego, la mayoría de los
+merges los recompilan: los trabajos de compilación corren junto a los demás de la release, así que con las cachés
+calientes esa release dura unos 20 minutos, y con la caché de vcpkg fría (un port, un triplete o una imagen nuevos) cerca
+de una hora, una vez. El trabajo `android` corre en ubuntu
+junto a los demás, y solo el trabajo publish tiene el keystore: firma otra vez con la clave de release (`apksigner`) los APK
+compilados en esa ejecución, comprueba que todos, también los reutilizados, llevan el juego (`libdwe-game.so`,
+`libdwx.so`, `assets/packs/game.pak`, `assets/EXTRACTOR_VERSION`) y solo el certificado de esa clave,
+y después los firma para la release como los demás archivos. Siguen siendo compilaciones de depuración (el tipo `debug` de
+Gradle, depurable) con otra firma: el tipo `release` activa R8, que necesitaría reglas para conservar el Java al que SDL y el
+juego llaman por JNI y una prueba en un teléfono.
+
+Android solo instala una actualización firmada con la misma clave que la app instalada. La clave de depuración es nueva en
+cada ejecución de la CI, así que un APK firmado con ella nunca actualiza al anterior; la clave de release es fija.
+
+**El keystore de release**, creado una vez, en un ordenador de confianza y fuera del repositorio:
+
+```bash
+keytool -genkeypair -keystore dwe-release.jks -storetype PKCS12 -alias dwe -keyalg RSA -keysize 4096 \
+  -validity 36500 -dname "CN=dwe"
+```
+
+Pide una contraseña; un keystore PKCS12 la usa también para la clave, como espera `release.yml`. Después, en GitHub
+(*Settings → Secrets and variables → Actions*):
+
+- `DWE_ANDROID_KEYSTORE`: el keystore en base64, en una línea (`base64 -w0 dwe-release.jks`);
+- `DWE_ANDROID_KEYSTORE_PASSWORD`: su contraseña.
+
+Mientras falte alguno, el plan de `release.yml` se detiene con un mensaje que los nombra y no se publica nada.
+
+**Guarda una copia del keystore y de su contraseña** (un gestor de contraseñas, una copia sin conexión). Si se pierde,
+ningún APK nuevo puede actualizar la app instalada: cada jugador tiene que desinstalarla, perdiendo lo que guarda la app (el
+contenido, las partidas y los paquetes), e instalar la nueva. Si se filtra, cualquiera puede publicar una actualización para
+las apps instaladas: hay que cambiarlo, con el mismo coste de desinstalar.
 
 ### La compilación de desarrollo (`scripts/android.sh`)
 
@@ -225,7 +280,7 @@ por defecto; `--help` lista las opciones). Sus partes viven en `scripts/android/
 | `build.sh` | `cmake --build` de `game` y `dwx_cli` |
 | `package.sh` | Prepara las fuentes, el `dwx` del teléfono y el juego, ejecuta `tauri android build` y comprueba el APK |
 | `device.sh` | Elige el teléfono, instala, arranca y lee su registro |
-| `build_dwx.sh` | La compilación de `dwx` de la CI en la imagen de desarrollo |
+| `build_ci.sh` | Las compilaciones de la CI en la imagen de desarrollo: el juego y `dwx` de un ABI, o el `dwx` del host que cocina los paquetes |
 
 `scripts/stage_android_game.sh` también carga `lib.sh`. De qué protegen los scripts:
 
@@ -258,7 +313,7 @@ con la libc++ antigua de Apple (`core/number_text.hpp`); un NDK más nuevo; o nu
 para Android contra el sysroot del NDK, como hace `scripts/package/macos_cross_libs.sh` para los Mac Intel.
 
 La parte de CMake vive en `tooling/cmake/toolchains/android-ndk-libcxx.cmake`, compartida por los presets del motor
-y el triplete `arm64-android-libcxx`:
+y los tripletes `arm64-android-libcxx` y `x64-android-libcxx`:
 
 - `tooling/cmake/find_android_ndk.cmake` busca el NDK: `DWE_ANDROID_NDK`, luego `ANDROID_NDK_HOME`, luego el NDK más
   nuevo del SDK (`ANDROID_HOME`, `ANDROID_SDK_ROOT` o la carpeta de Android Studio en Windows). Se detiene con un
@@ -269,9 +324,10 @@ y el triplete `arm64-android-libcxx`:
   `VCPKG_CMAKE_SYSTEM_VERSION`. El ensamblador de los ports (el código NEON de aom) se compila con el Clang del NDK,
   que no trae un `as` suelto; `find_library` ignora la carpeta `lib` del propio NDK; y las opciones del triplete
   llegan a los proyectos de prueba de compilación.
-- La compilación propia del motor no tiene triplete: el toolchain fija `arm64-v8a` y la API 33 (el motor llama
-  directamente a funciones de Vulkan 1.3, que el `libvulkan.so` del NDK exporta desde ese nivel).
-- El triplete arm64 añade `-ffile-prefix-map` para dejar fuera de los programas la carpeta de la máquina que compila,
+- La compilación propia del motor no tiene triplete: el toolchain fija la API 33 (el motor llama directamente a
+  funciones de Vulkan 1.3, que el `libvulkan.so` del NDK exporta desde ese nivel) y `arm64-v8a` salvo que el preset
+  nombre otro ABI (`android-x64-game` nombra `x86_64`).
+- Los tripletes añaden `-ffile-prefix-map` para dejar fuera de los programas la carpeta de la máquina que compila,
   salvo si esa carpeta tiene un espacio: la opción llega al compilador sin comillas y se partiría.
 
 ## Versiones y dispositivos

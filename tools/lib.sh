@@ -50,6 +50,24 @@ game_library() { echo "$1/apps/game/libdwe-game.so"; }
 
 phone_dwx() { echo "$1/apps/dwx/dwx"; }
 
+readonly EXTRACTOR_VERSION_HEADER="packages/engine/assets/include/dwe/assets/extractor_version.hpp"
+
+extractor_version() {
+  sed -n 's/.*ExtractorVersion = \([0-9]*\);.*/\1/p' "$ANDROID_ROOT/$EXTRACTOR_VERSION_HEADER"
+}
+
+# Copies the team's pack folders (those with a pack.yaml) into <folder> and cooks them into .pak
+# archives with a dwx that runs on this machine.
+cook_team_packs_into() {
+  local folder="$1" dwx="$2" pack
+  rm -rf "$folder"
+  mkdir -p "$folder"
+  for pack in "$ANDROID_ROOT"/content/packs/*/; do
+    [[ ! -f "$pack/pack.yaml" ]] || cp -r "${pack%/}" "$folder/"
+  done
+  "$ANDROID_ROOT/scripts/package/cook_team_packs.sh" "$folder" "$dwx"
+}
+
 find_sdk() {
   local candidate windows_sdk=""
   [[ -z "${LOCALAPPDATA:-}" ]] || windows_sdk="$(unixpath "$LOCALAPPDATA")/Android/Sdk"

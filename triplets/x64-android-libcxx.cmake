@@ -1,4 +1,4 @@
-# x86_64 Android (the emulator) with the NDK's Clang and libc++ (docs/architecture/android.md).
+# x86_64 Android (the emulator) with the NDK's Clang and static libc++ (docs/architecture/android.md).
 set(VCPKG_TARGET_ARCHITECTURE x64)
 set(VCPKG_CRT_LINKAGE static)
 set(VCPKG_LIBRARY_LINKAGE static)
@@ -7,3 +7,8 @@ set(VCPKG_CMAKE_SYSTEM_VERSION 33)
 set(VCPKG_MAKE_BUILD_TRIPLET "--host=x86_64-linux-android")
 set(VCPKG_CMAKE_CONFIGURE_OPTIONS -DANDROID_ABI=x86_64)
 set(VCPKG_BUILD_TYPE release)
+set(VCPKG_CHAINLOAD_TOOLCHAIN_FILE "${CMAKE_CURRENT_LIST_DIR}/../cmake/toolchains/android-ndk-libcxx.cmake")
+if(DEFINED CURRENT_BUILDTREES_DIR AND NOT CURRENT_BUILDTREES_DIR MATCHES " ")
+    set(VCPKG_C_FLAGS "-ffile-prefix-map=${CURRENT_BUILDTREES_DIR}/=${PORT}/")
+    set(VCPKG_CXX_FLAGS "${VCPKG_C_FLAGS}")
+endif()

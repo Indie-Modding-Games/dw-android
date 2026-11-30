@@ -3,7 +3,6 @@
 # shellcheck source=lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-readonly EXTRACTOR_VERSION_HEADER="packages/engine/assets/include/dwe/assets/extractor_version.hpp"
 readonly GAME_FONTS_DIR="content/packs/game/ui/fonts"
 readonly LAUNCHER_FONTS=(noto_sans_regular.ttf noto_sans_bold.ttf noto_sans_license.txt)
 readonly LAUNCHER_CARGO_TARGET="$ANDROID_ROOT/build/launcher-android"
@@ -14,7 +13,8 @@ readonly APK_INPUTS=(
   "$ANDROID_LAUNCHER_DIR/src-tauri/tauri.android.conf.json"
   "$ANDROID_GRADLE_APP/src"
   "$ANDROID_LAUNCHER_DIR/ui"
-  "$ANDROID_ROOT/android"
+  "$ANDROID_ROOT/apps/game/android"
+  "$ANDROID_ROOT/packages/vendor/sdl-android"
   "$ANDROID_ROOT/content/packs"
 )
 
@@ -33,23 +33,6 @@ stage_launcher_fonts() {
     from="$ANDROID_ROOT/$GAME_FONTS_DIR/$font"
     cmp -s "$from" "$target/$font" || cp "$from" "$target/"
   done
-}
-
-stage_launcher_dwx() {
-  local ndk="$1" from target version
-  from="$(phone_dwx "$ANDROID_BUILD")"
-  target="$ANDROID_MAIN_DIR/jniLibs/$ANDROID_ABI/libdwx.so"
-  [[ -f "$from" ]] || fail "the phone's dwx is missing ($from): build it first" \
-    "('$ANDROID_ENTRY build' compiles the game and dwx_cli)"
-  if [[ ! -f "$target" || "$from" -nt "$target" ]]; then
-    strip_into "$ndk" "$from" "$target"
-  fi
-  version="$(sed -n 's/.*ExtractorVersion = \([0-9]*\);.*/\1/p' \
-    "$ANDROID_ROOT/$EXTRACTOR_VERSION_HEADER")"
-  [[ -n "$version" ]] || fail "no extractor version in $EXTRACTOR_VERSION_HEADER"
-  mkdir -p "$ANDROID_MAIN_DIR/assets"
-  echo "$version" >"$ANDROID_MAIN_DIR/assets/EXTRACTOR_VERSION"
-  echo "libdwx.so $(du -h "$target" | cut -f1), extractor version $version"
 }
 
 cert_digest() {
@@ -110,7 +93,6 @@ package_apk() {
   say "package (arm64, debug; NDK $(basename "$ndk"); dwx: $dwx)"
   warn_foreign_dwx "$dwx"
   stage_launcher_fonts
-  stage_launcher_dwx "$ndk"
   DWE_ANDROID_NDK="$ndk" DWE_DWX="$dwx" bash "$ANDROID_ROOT/scripts/stage_android_game.sh" \
     "$ANDROID_BUILD" || fail "staging the engine failed (the APK was NOT touched)"
   apk="$(launcher_apk)"

@@ -1,25 +1,15 @@
 name: Android
 
-# The Android launcher (docs/architecture/android.md): dwx cross-compiled with the NDK, the launcher
-# built with Tauri around it, one debug-signed APK.
+# The Android app (docs/architecture/android.md): the game and dwx cross-compiled with the NDK, the
+# team's packs cooked by a dwx built for the runner, the launcher built with Tauri around them, one
+# APK per ABI signed with the debug key. release.yml calls this workflow for its releases, and its
+# publish job signs the APKs again with the release key; by hand (Actions > Android > Run workflow)
+# it only builds them.
 on:
-  push:
-    branches: [main]
-    paths:
-      - apps/launcher/**
-      - apps/dwx/**
-      - android/**
-      - packages/engine/**
-      - packages/formats/**
-      - packages/game/field/**
-      - packages/vendor/**
-      - tooling/android/**
-      - tooling/cmake/**
-      - tooling/triplets/**
-      - scripts/android/**
-      - CMakeLists.txt
-      - CMakePresets.json
-      - .github/workflows/android.yml
+  workflow_call:
+    secrets:
+      DWE_BETA_KEY:
+        required: false
   workflow_dispatch:
 
 permissions:
@@ -29,30 +19,33 @@ permissions:
   # Deleting the older copies of this workflow's caches (one is kept per ABI).
   actions: write
 
-concurrency:
-  group: android-${{ github.ref }}
-  cancel-in-progress: true
-
 env:
   NDK_VERSION: 30.0.16248370
   TAURI_CLI_VERSION: 2.12.6
 
 jobs:
-  dwx:
-    name: dwx (${{ matrix.abi }})
+  # One job per ABI for the game and the phone's dwx, and one (host) for the dwx that cooks the
+  # team's packs.
+  build:
+    name: build (${{ matrix.abi }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
         include:
           - abi: arm64-v8a
-            preset: android-arm64-dwx
+            preset: android-arm64-game
+            ccache-size: 3G
           - abi: x86_64
-            preset: android-x64-dwx
+            preset: android-x64-game
+            ccache-size: 3G
+          - abi: host
+            preset: linux-dwx
+            ccache-size: 500M
     env:
       GH_TOKEN: ${{ github.token }}
-      DWE_CCACHE_SIZE: 1G
+      DWE_CCACHE_SIZE: ${{ matrix.ccache-size }}
     steps:
       - name: Free disk space
         run: |
@@ -65,9 +58,13 @@ jobs:
           echo "DWE_CACHE_DIR=$RUNNER_TEMP/vcpkg-cache" >> "$GITHUB_ENV"
           echo "DWE_CCACHE_DIR=$RUNNER_TEMP/ccache" >> "$GITHUB_ENV"
 
+      - name: Note the start
+        run: echo "DWE_JOB_START=$(date +%s)" >> "$GITHUB_ENV"
+
       - uses: actions/checkout@v4
 
       - name: NDK
+        if: matrix.abi != 'host'
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" >/dev/null
@@ -81,9 +78,9 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/vcpkg-cache
-          key: vcpkg-android-${{ matrix.abi }}-${{ hashFiles('tooling/android/vcpkg.json', 'tooling/vcpkg-ports/**', 'tooling/triplets/**', '.devcontainer/Dockerfile') }}-${{ github.run_id }}
+          key: vcpkg-android-${{ matrix.abi }}-${{ hashFiles('vcpkg.json', 'tooling/android/vcpkg.json', 'tooling/vcpkg-ports/**', 'tooling/triplets/**', 'tooling/cmake/toolchains/**', '.devcontainer/Dockerfile') }}-${{ github.run_id }}
           restore-keys: |
-            vcpkg-android-${{ matrix.abi }}-${{ hashFiles('tooling/android/vcpkg.json', 'tooling/vcpkg-ports/**', 'tooling/triplets/**', '.devcontainer/Dockerfile') }}-
+            vcpkg-android-${{ matrix.abi }}-${{ hashFiles('vcpkg.json', 'tooling/android/vcpkg.json', 'tooling/vcpkg-ports/**', 'tooling/triplets/**', 'tooling/cmake/toolchains/**', '.devcontainer/Dockerfile') }}-
             vcpkg-android-${{ matrix.abi }}-
 
       - name: Restore the compiler cache
@@ -98,7 +95,17 @@ jobs:
 
       - name: Build
         id: build
-        run: scripts/android/build_dwx.sh "${{ matrix.preset }}" "$RUNNER_TEMP/libs/${{ matrix.abi }}"
+        run: scripts/android/build_ci.sh "${{ matrix.preset }}" "$RUNNER_TEMP/out/${{ matrix.abi }}"
+
+      # Only what this build compiled or hit is kept, as in release.yml's game job, so the saved copy
+      # does not grow with every commit.
+      - name: Trim the compiler cache to what this job used
+        if: steps.build.outcome == 'success'
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" -e CCACHE_DIR=/cache/ccache \
+            -v "$DWE_CCACHE_DIR:/cache/ccache" dwe-dev \
+            bash -c "ccache --evict-older-than $(($(date +%s) - DWE_JOB_START + 60))s; ccache --show-stats" \
+            || true
 
       # Only when a port was built: an unchanged copy is not saved again. The older copies go first,
       # so the repository's cache space keeps one per ABI.
@@ -116,7 +123,7 @@ jobs:
         uses: ./.github/actions/trim-caches
         with:
           prefix: vcpkg-android-${{ matrix.abi }}-
-          keep: vcpkg-android-${{ matrix.abi }}-${{ hashFiles('tooling/android/vcpkg.json', 'tooling/vcpkg-ports/**', 'tooling/triplets/**', '.devcontainer/Dockerfile') }}-${{ github.run_id }}
+          keep: vcpkg-android-${{ matrix.abi }}-${{ hashFiles('vcpkg.json', 'tooling/android/vcpkg.json', 'tooling/vcpkg-ports/**', 'tooling/triplets/**', 'tooling/cmake/toolchains/**', '.devcontainer/Dockerfile') }}-${{ github.run_id }}
 
       # Saved even when the build fails, so the next run starts from the ports that were built.
       - name: Save the vcpkg binary cache
@@ -125,7 +132,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/vcpkg-cache
-          key: vcpkg-android-${{ matrix.abi }}-${{ hashFiles('tooling/android/vcpkg.json', 'tooling/vcpkg-ports/**', 'tooling/triplets/**', '.devcontainer/Dockerfile') }}-${{ github.run_id }}
+          key: vcpkg-android-${{ matrix.abi }}-${{ hashFiles('vcpkg.json', 'tooling/android/vcpkg.json', 'tooling/vcpkg-ports/**', 'tooling/triplets/**', 'tooling/cmake/toolchains/**', '.devcontainer/Dockerfile') }}-${{ github.run_id }}
 
       - name: Delete the older compiler caches
         if: ${{ !cancelled() }}
@@ -156,16 +163,25 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: dwx-${{ matrix.abi }}
-          path: ${{ runner.temp }}/libs/${{ matrix.abi }}
+          name: android-${{ matrix.abi }}
+          path: ${{ runner.temp }}/out/${{ matrix.abi }}
+          if-no-files-found: error
           retention-days: 7
+          overwrite: true
 
   apk:
-    needs: dwx
-    # Built even when a dwx job failed, so the launcher's own problems show in the same run.
+    needs: build
+    # Built even when a build job failed, so the launcher's own problems show in the same run; an APK
+    # without the game is only a warning here, and release.yml's publish job refuses it.
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
+    env:
+      # Built into the launcher, as in release.yml's launcher job; the log never shows the beta key.
+      DWE_LAUNCHER_GATEWAY: ${{ vars.DWE_BETA_GATEWAY }}
+      DWE_LAUNCHER_PUBKEY: ${{ vars.DWE_SIGNING_PUBKEY }}
+      DWE_LAUNCHER_LINKS: ${{ vars.DWE_LAUNCHER_LINKS }}
+      DWE_LAUNCHER_BETA_KEY: ${{ secrets.DWE_BETA_KEY }}
     steps:
       - uses: actions/checkout@v4
 
@@ -173,12 +189,17 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
+          cache: gradle
+          cache-dependency-path: |
+            apps/launcher/src-tauri/gen/android/**/*.gradle*
+            apps/launcher/src-tauri/gen/android/**/gradle-wrapper.properties
 
       - name: Android SDK and NDK
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" >/dev/null
           echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
 
       - name: Rust Android targets
         run: rustup target add aarch64-linux-android x86_64-linux-android
@@ -224,38 +245,72 @@ jobs:
             --extra "Noto Sans (the font)=../ui/fonts/noto_sans_license.txt" \
             --out notices/THIRD_PARTY_NOTICES.txt)
 
-      - name: Download dwx
+      - name: Download the builds
         continue-on-error: true
         uses: actions/download-artifact@v4
         with:
-          pattern: dwx-*
-          path: ${{ runner.temp }}/libs
+          pattern: android-*
+          path: ${{ runner.temp }}/builds
 
-      - name: dwx in the APK
+      # The game, the phone's dwx, the extractor version and the cooked team packs, per ABI, as
+      # scripts/android.sh stages them on a computer. Gradle packs each ABI's jniLibs into its APK.
+      - name: The game in the APK
         run: |
+          packs="$RUNNER_TEMP/builds/android-host/packs"
           for abi in arm64-v8a x86_64; do
-            [[ -f "$RUNNER_TEMP/libs/dwx-$abi/libdwx.so" ]] || { echo "::warning::no dwx for $abi"; continue; }
-            mkdir -p "apps/launcher/src-tauri/gen/android/app/src/main/jniLibs/$abi"
-            cp "$RUNNER_TEMP/libs/dwx-$abi/libdwx.so" "apps/launcher/src-tauri/gen/android/app/src/main/jniLibs/$abi/"
+            build="$RUNNER_TEMP/builds/android-$abi"
+            if [[ ! -f "$build/apps/game/libdwe-game.so" || ! -f "$packs/game.pak" ]]; then
+              echo "::warning::no game for $abi"
+              continue
+            fi
+            DWE_TEAM_PACKS="$packs" scripts/stage_android_game.sh "$build" "$abi"
           done
 
       # A debug APK, signed with the debug key, without the Rust debug info that made it 140 MB; one
-      # APK per ABI.
+      # APK per ABI. The public key checks the team's packs before they are installed.
       - name: Build the APK
         working-directory: apps/launcher
         env:
           CARGO_PROFILE_DEV_DEBUG: "0"
           CARGO_PROFILE_DEV_STRIP: symbols
-        run: tauri android build --ci --debug --apk --split-per-abi --target aarch64 x86_64
+        run: |
+          config=()
+          [ -z "$DWE_LAUNCHER_PUBKEY" ] \
+            || config=(--config "{\"plugins\":{\"updater\":{\"pubkey\":\"$DWE_LAUNCHER_PUBKEY\"}}}")
+          tauri android build --ci --debug --apk --split-per-abi "${config[@]}" --target aarch64 x86_64
 
+      # Named as the release names them, by the launcher's version.
       - name: Gather the APK
         run: |
+          version="$(python3 -c 'import json; print(json.load(open("apps/launcher/src-tauri/tauri.conf.json"))["version"])')"
           mkdir -p "$RUNNER_TEMP/apk"
-          find apps/launcher/src-tauri/gen/android/app/build/outputs/apk -name '*.apk' -exec cp {} "$RUNNER_TEMP/apk/" \;
+          for abi in arm64 x86_64; do
+            mapfile -t found < <(find apps/launcher/src-tauri/gen/android/app/build/outputs/apk -name "app-$abi-debug.apk")
+            [ "${#found[@]}" -eq 1 ] || { echo "Expected one $abi APK, found: ${found[*]}" >&2; exit 1; }
+            cp "${found[0]}" "$RUNNER_TEMP/apk/dwe-launcher_${version}_android-$abi.apk"
+          done
           ls -l "$RUNNER_TEMP/apk"
+
+      # As release.yml checks the computers' launchers, when the repository has the values.
+      - name: Check the gateway, the public key and the beta key in the launcher
+        if: env.DWE_LAUNCHER_GATEWAY != ''
+        run: |
+          public_key="$(printf '%s' "$DWE_LAUNCHER_PUBKEY" | tr -d '[:space:]')"
+          for apk in "$RUNNER_TEMP"/apk/*.apk; do
+            library="$RUNNER_TEMP/libdwe_launcher.so"
+            unzip -p "$apk" 'lib/*/libdwe_launcher.so' > "$library"
+            [ -s "$library" ] || { echo "$apk has no launcher library" >&2; exit 1; }
+            grep -q -a -F "$DWE_LAUNCHER_GATEWAY" "$library" || { echo "$apk does not have the gateway" >&2; exit 1; }
+            grep -q -a -F "$public_key" "$library" || { echo "$apk does not have the public key" >&2; exit 1; }
+            grep -q -a -F -e "$DWE_LAUNCHER_BETA_KEY" "$library" || { echo "$apk does not have the beta key" >&2; exit 1; }
+          done
+          echo "The launcher has the gateway $DWE_LAUNCHER_GATEWAY, the public key and the beta key"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: dwe-android-launcher
+          name: launcher-android
           path: ${{ runner.temp }}/apk
+          if-no-files-found: error
+          # "Re-run failed jobs" after a failed build job builds the APK again in the same run.
+          overwrite: true
           retention-days: 14

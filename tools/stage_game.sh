@@ -1,31 +1,51 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Stages the game into the Gradle project for one ABI: the engine's library and the phone's dwx of
+# an Android build (stripped), the extractor version and the team's packs, cooked here with a dwx
+# that runs on this machine (DWE_DWX) or already cooked (DWE_TEAM_PACKS, a folder of .pak files).
+#
+# Usage: scripts/stage_android_game.sh [<build folder> [<abi>]]
+
 # shellcheck source=android/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/android/lib.sh"
 
 readonly TEAM_PACKS_DIR="$ANDROID_MAIN_DIR/assets/packs"
 
 build="${1:-$ANDROID_BUILD}"
+abi="${2:-$ANDROID_ABI}"
 library="$(game_library "$build")"
-[[ -f "$library" ]] || fail "$library is missing: build the $ANDROID_PRESET preset first"
+[[ -f "$library" ]] || fail "$library is missing: build the game of an Android preset first"
+phone="$(phone_dwx "$build")"
+[[ -f "$phone" ]] || fail "$phone (the phone's dwx) is missing: build dwx_cli of the same preset"
+cooked="${DWE_TEAM_PACKS:-}"
 dwx="${DWE_DWX:-}"
-[[ -x "$dwx" ]] || fail "DWE_DWX must name a dwx that runs on this machine" \
-  "(build the dwx_cli target of a host preset)"
+[[ -n "$cooked" || -x "$dwx" ]] || fail "DWE_DWX must name a dwx that runs on this machine" \
+  "(build the dwx_cli target of a host preset), or DWE_TEAM_PACKS a folder of cooked packs"
 sdk="$(find_sdk)"
 ndk="$(require_ndk "$sdk")"
 
-say "library"
-target="$ANDROID_MAIN_DIR/jniLibs/$ANDROID_ABI/libdwe-game.so"
-strip_into "$ndk" "$library" "$target"
-echo "libdwe-game.so $(du -h "$target" | cut -f1)"
+say "libraries ($abi)"
+libs="$ANDROID_MAIN_DIR/jniLibs/$abi"
+strip_into "$ndk" "$library" "$libs/libdwe-game.so"
+strip_into "$ndk" "$phone" "$libs/libdwx.so"
+du -h "$libs/libdwe-game.so" "$libs/libdwx.so"
+
+version="$(extractor_version)"
+[[ -n "$version" ]] || fail "no extractor version in $EXTRACTOR_VERSION_HEADER"
+mkdir -p "$ANDROID_MAIN_DIR/assets"
+echo "$version" >"$ANDROID_MAIN_DIR/assets/EXTRACTOR_VERSION"
+echo "extractor version $version"
 
 say "team packs"
-rm -rf "$TEAM_PACKS_DIR"
-mkdir -p "$TEAM_PACKS_DIR"
-for pack in "$ANDROID_ROOT"/content/packs/*/; do
-  [[ ! -f "$pack/pack.yaml" ]] || cp -r "${pack%/}" "$TEAM_PACKS_DIR/"
-done
-"$ANDROID_ROOT/scripts/package/cook_team_packs.sh" "$TEAM_PACKS_DIR" "$dwx"
-cooked=("$TEAM_PACKS_DIR"/*)
-echo "packs: ${cooked[*]##*/}"
+if [[ -n "$cooked" ]]; then
+  packs=("$cooked"/*.pak)
+  [[ -f "$cooked/game.pak" ]] || fail "$cooked has no game.pak"
+  rm -rf "$TEAM_PACKS_DIR"
+  mkdir -p "$TEAM_PACKS_DIR"
+  cp "${packs[@]}" "$TEAM_PACKS_DIR/"
+else
+  cook_team_packs_into "$TEAM_PACKS_DIR" "$dwx"
+fi
+staged=("$TEAM_PACKS_DIR"/*)
+echo "packs: ${staged[*]##*/}"
