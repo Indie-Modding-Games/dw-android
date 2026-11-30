@@ -26,6 +26,8 @@ permissions:
   contents: read
   # The development image in GitHub's container registry.
   packages: read
+  # Deleting the older copies of this workflow's caches (one is kept per ABI).
+  actions: write
 
 concurrency:
   group: android-${{ github.ref }}
@@ -91,20 +93,51 @@ jobs:
           key: ccache-android-${{ matrix.abi }}-${{ github.run_id }}
           restore-keys: ccache-android-${{ matrix.abi }}-
 
+      - name: Note what the caches held
+        run: touch "$RUNNER_TEMP/caches-restored"
+
       - name: Build
         id: build
         run: scripts/android/build_dwx.sh "${{ matrix.preset }}" "$RUNNER_TEMP/libs/${{ matrix.abi }}"
 
+      # Only when a port was built: an unchanged copy is not saved again. The older copies go first,
+      # so the repository's cache space keeps one per ABI.
+      - name: What the build added to the caches
+        id: added
+        if: ${{ !cancelled() }}
+        run: |
+          new="$(find "$RUNNER_TEMP/vcpkg-cache" -type f -newer "$RUNNER_TEMP/caches-restored" \
+            ! -path '*/downloads/*' | head -1)"
+          echo "vcpkg=$([[ -n "$new" ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+      - name: Delete the older vcpkg binary caches
+        if: ${{ !cancelled() && steps.added.outputs.vcpkg == 'true' }}
+        continue-on-error: true
+        uses: ./.github/actions/trim-caches
+        with:
+          prefix: vcpkg-android-${{ matrix.abi }}-
+          keep: vcpkg-android-${{ matrix.abi }}-${{ hashFiles('tooling/android/vcpkg.json', 'tooling/vcpkg-ports/**', 'tooling/triplets/**', '.devcontainer/Dockerfile') }}-${{ github.run_id }}
+
       # Saved even when the build fails, so the next run starts from the ports that were built.
       - name: Save the vcpkg binary cache
-        if: always()
+        if: ${{ !cancelled() && steps.added.outputs.vcpkg == 'true' }}
+        continue-on-error: true
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/vcpkg-cache
           key: vcpkg-android-${{ matrix.abi }}-${{ hashFiles('tooling/android/vcpkg.json', 'tooling/vcpkg-ports/**', 'tooling/triplets/**', '.devcontainer/Dockerfile') }}-${{ github.run_id }}
 
+      - name: Delete the older compiler caches
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        uses: ./.github/actions/trim-caches
+        with:
+          prefix: ccache-android-${{ matrix.abi }}-
+          keep: ccache-android-${{ matrix.abi }}-${{ github.run_id }}
+
       - name: Save the compiler cache
-        if: always()
+        if: ${{ !cancelled() }}
+        continue-on-error: true
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/ccache
