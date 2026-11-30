@@ -102,7 +102,7 @@ runs on pushes to `main` that touch the launcher, `dwx` or their libraries, and 
 
 1. **dwx** (one job per ABI): the NDK and two vcpkg overlay triplets (`arm64-android-libcxx`, `x64-android-libcxx`)
    build only `dwx` and the libraries it needs (`DWE_DWX_ONLY`, with the manifest `tooling/android/vcpkg.json`):
-   `core`, `formats`, `assets`, libyaml, glm, lodepng, cgltf, zstd, Opus, libopusenc, KTX, AV1 and Lua.
+   `core`, `assets`, `scene`, `field` (the map rules the reach check reads), `formats`, libyaml, EnTT, glm, lodepng, cgltf, zstd, Opus, libopusenc, KTX, AV1 and Lua.
 2. **apk**: JDK 17, the Android SDK, the Rust Android targets and the Tauri CLI build the launcher
    (`tauri android build --debug`) with `libdwx.so` in `jniLibs`, signed with the debug key and without the Rust debug info. One APK per ABI
    (`arm64-v8a`, `x86_64`) makes the `dwe-android-launcher` artifact.

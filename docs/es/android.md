@@ -105,7 +105,7 @@ de Android. Se ejecuta con cada push a `main` que toque el launcher, `dwx` o sus
 
 1. **dwx** (un trabajo por ABI): el NDK y dos triplets propios de vcpkg (`arm64-android-libcxx`,
    `x64-android-libcxx`) compilan solo `dwx` y las bibliotecas que necesita (`DWE_DWX_ONLY`, con el manifiesto
-   `tooling/android/vcpkg.json`): `core`, `formats`, `assets`, libyaml, glm, lodepng, cgltf, zstd, Opus, libopusenc,
+   `tooling/android/vcpkg.json`): `core`, `assets`, `scene`, `field` (las reglas de mapa que lee la comprobación de alcance), `formats`, libyaml, EnTT, glm, lodepng, cgltf, zstd, Opus, libopusenc,
    KTX, AV1 y Lua.
 2. **apk**: JDK 17, el SDK de Android, los targets de Rust para Android y la CLI de Tauri compilan el launcher
    (`tauri android build --debug`) con `libdwx.so` en `jniLibs`, firmado con la clave de depuración y sin la información de depuración de Rust. Un APK por ABI
