@@ -5,7 +5,7 @@ set -euo pipefail
 # an Android build (stripped), the extractor version and the team's packs, cooked here with a dwx
 # that runs on this machine (DWE_DWX) or already cooked (DWE_TEAM_PACKS, a folder of .pak files).
 #
-# Usage: scripts/stage_android_game.sh [<build folder> [<abi>]]
+# Usage: packages/tooling/stage_android_game.sh [<build folder> [<abi>]]
 
 # shellcheck source=android/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/android/lib.sh"

@@ -3,7 +3,7 @@
 # shellcheck source=lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-readonly GAME_FONTS_DIR="content/packs/game/ui/fonts"
+readonly GAME_FONTS_DIR="packages/content/packs/game/ui/fonts"
 readonly LAUNCHER_FONTS=(noto_sans_regular.ttf noto_sans_bold.ttf noto_sans_license.txt)
 readonly LAUNCHER_CARGO_TARGET="$ANDROID_ROOT/build/launcher-android"
 readonly APK_INPUTS=(
@@ -14,8 +14,8 @@ readonly APK_INPUTS=(
   "$ANDROID_GRADLE_APP/src"
   "$ANDROID_LAUNCHER_DIR/ui"
   "$ANDROID_ROOT/apps/game/android"
-  "$ANDROID_ROOT/packages/vendor/sdl-android"
-  "$ANDROID_ROOT/content/packs"
+  "$ANDROID_ROOT/vendors/sdl-android"
+  "$ANDROID_ROOT/packages/content/packs"
 )
 
 require_package_tools() {
@@ -93,8 +93,9 @@ package_apk() {
   say "package (arm64, debug; NDK $(basename "$ndk"); dwx: $dwx)"
   warn_foreign_dwx "$dwx"
   stage_launcher_fonts
-  DWE_ANDROID_NDK="$ndk" DWE_DWX="$dwx" bash "$ANDROID_ROOT/scripts/stage_android_game.sh" \
-    "$ANDROID_BUILD" || fail "staging the engine failed (the APK was NOT touched)"
+  DWE_ANDROID_NDK="$ndk" DWE_DWX="$dwx" \
+    bash "$ANDROID_ROOT/packages/tooling/stage_android_game.sh" "$ANDROID_BUILD" \
+    || fail "staging the engine failed (the APK was NOT touched)"
   apk="$(launcher_apk)"
   [[ -z "$apk" ]] || built_before="$(date -r "$apk" +%s)"
   build_apk "$tauri" "$sdk" "$ndk"

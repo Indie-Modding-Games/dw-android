@@ -2,14 +2,14 @@
 # The CI's builds for the APK (.github/workflows/android.yml), in the development image:
 #   android-arm64-game, android-x64-game  the game and the phone's dwx, with the machine's NDK
 #       (ANDROID_NDK_HOME) mounted read-only at the same path; <out> gets apps/game/libdwe-game.so
-#       and apps/dwx/dwx, laid out as scripts/stage_android_game.sh reads a build folder
+#       and apps/dwx/dwx, laid out as packages/tooling/stage_android_game.sh reads a build folder
 #   linux-dwx  a dwx for this machine, which cooks the team's packs into <out>/packs
 #
-# Usage: scripts/android/build_ci.sh <preset> <out folder>
+# Usage: packages/tooling/android/build_ci.sh <preset> <out folder>
 # Environment: DWE_CACHE_DIR and DWE_CCACHE_DIR (host folders for the vcpkg binary cache and the
 # compiler cache), DWE_IMAGE (default dwe-dev).
 set -euo pipefail
-root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 preset="${1:?usage: build_ci.sh <preset> <out folder>}"
 out="${2:?usage: build_ci.sh <preset> <out folder>}"
 cache="${DWE_CACHE_DIR:-$root/build/android-cache/vcpkg}"
@@ -29,7 +29,7 @@ case "$preset" in
     ;;
   linux-dwx)
     targets="dwx_cli"
-    after="source scripts/android/lib.sh
+    after="source packages/tooling/android/lib.sh
       cook_team_packs_into '$out/packs' 'build/$preset/apps/dwx/dwx'"
     ;;
   *)
@@ -38,9 +38,10 @@ case "$preset" in
     ;;
 esac
 
+fetch_source="$root/packages/tooling/ci/fetch_source.sh"
 docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp/home "${ndk_args[@]}" \
   -e VCPKG_DOWNLOADS=/cache/vcpkg/downloads \
-  -e X_VCPKG_ASSET_SOURCES="x-script,$root/scripts/ci/fetch_source.sh {url} {sha512} {dst}" \
+  -e X_VCPKG_ASSET_SOURCES="x-script,$fetch_source {url} {sha512} {dst}" \
   -e CCACHE_DIR=/cache/ccache -e CCACHE_MAXSIZE="${DWE_CCACHE_SIZE:-1G}" \
   -e CCACHE_BASEDIR="$root" -e CCACHE_NOHASHDIR=true \
   -v "$root:$root" -w "$root" -v "$out:$out" -v "$cache:/cache/vcpkg" -v "$ccache:/cache/ccache" \

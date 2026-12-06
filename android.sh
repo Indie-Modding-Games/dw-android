@@ -14,7 +14,7 @@ source "$android_dir/device.sh"
 
 usage() {
   cat <<'USAGE'
-Usage: scripts/android.sh [command] [options]
+Usage: packages/tooling/android.sh [command] [options]
 
 Commands:
   doctor   check the tools (SDK, NDK, JDK, cmake, dwx, adb, cargo, Tauri CLI); builds nothing
@@ -31,7 +31,7 @@ Options:
   --dwx <path>   a dwx that runs on this machine (also DWE_DWX)
   -h, --help     this help
 
-Details: docs/architecture/android.md
+Details: apps/docs/architecture/android.md
 USAGE
 }
 

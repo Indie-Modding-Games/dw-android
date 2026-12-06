@@ -1,4 +1,4 @@
-# Sets DWE_ANDROID_NDK (and ENV{ANDROID_NDK_HOME}) or stops; see docs/architecture/android.md.
+# Sets DWE_ANDROID_NDK (and ENV{ANDROID_NDK_HOME}) or stops; see apps/docs/architecture/android.md.
 
 set(dwe_android_ndk_toolchain "build/cmake/android.toolchain.cmake")
 

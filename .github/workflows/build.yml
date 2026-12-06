@@ -1,6 +1,6 @@
 name: Android
 
-# The Android app (docs/architecture/android.md): the game and dwx cross-compiled with the NDK, the
+# The Android app (apps/docs/architecture/android.md): the game and dwx cross-compiled with the NDK, the
 # team's packs cooked by a dwx built for the runner, the launcher built with Tauri around them, one
 # APK per ABI signed with the debug key. release.yml calls this workflow for its releases, and its
 # publish job signs the APKs again with the release key; by hand (Actions > Android > Run workflow)
@@ -72,15 +72,15 @@ jobs:
           cat "$ANDROID_HOME/ndk/$NDK_VERSION/source.properties"
 
       - name: Development image
-        run: scripts/ci/image.sh dev
+        run: packages/tooling/ci/image.sh dev
 
       - name: Restore the vcpkg binary cache
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/vcpkg-cache
-          key: vcpkg-android-${{ matrix.abi }}-${{ hashFiles('vcpkg.json', 'tooling/android/vcpkg.json', 'tooling/vcpkg-ports/**', 'tooling/triplets/**', 'tooling/cmake/toolchains/**', '.devcontainer/Dockerfile') }}-${{ github.run_id }}
+          key: vcpkg-android-${{ matrix.abi }}-${{ hashFiles('vcpkg.json', 'packages/tooling/android/vcpkg.json', 'vendors/vcpkg-ports/**', 'packages/tooling/triplets/**', 'packages/tooling/cmake/toolchains/**', '.devcontainer/Dockerfile') }}-${{ github.run_id }}
           restore-keys: |
-            vcpkg-android-${{ matrix.abi }}-${{ hashFiles('vcpkg.json', 'tooling/android/vcpkg.json', 'tooling/vcpkg-ports/**', 'tooling/triplets/**', 'tooling/cmake/toolchains/**', '.devcontainer/Dockerfile') }}-
+            vcpkg-android-${{ matrix.abi }}-${{ hashFiles('vcpkg.json', 'packages/tooling/android/vcpkg.json', 'vendors/vcpkg-ports/**', 'packages/tooling/triplets/**', 'packages/tooling/cmake/toolchains/**', '.devcontainer/Dockerfile') }}-
             vcpkg-android-${{ matrix.abi }}-
 
       - name: Restore the compiler cache
@@ -95,7 +95,7 @@ jobs:
 
       - name: Build
         id: build
-        run: scripts/android/build_ci.sh "${{ matrix.preset }}" "$RUNNER_TEMP/out/${{ matrix.abi }}"
+        run: packages/tooling/android/build_ci.sh "${{ matrix.preset }}" "$RUNNER_TEMP/out/${{ matrix.abi }}"
 
       # Only what this build compiled or hit is kept, as in release.yml's game job, so the saved copy
       # does not grow with every commit.
@@ -123,7 +123,7 @@ jobs:
         uses: ./.github/actions/trim-caches
         with:
           prefix: vcpkg-android-${{ matrix.abi }}-
-          keep: vcpkg-android-${{ matrix.abi }}-${{ hashFiles('vcpkg.json', 'tooling/android/vcpkg.json', 'tooling/vcpkg-ports/**', 'tooling/triplets/**', 'tooling/cmake/toolchains/**', '.devcontainer/Dockerfile') }}-${{ github.run_id }}
+          keep: vcpkg-android-${{ matrix.abi }}-${{ hashFiles('vcpkg.json', 'packages/tooling/android/vcpkg.json', 'vendors/vcpkg-ports/**', 'packages/tooling/triplets/**', 'packages/tooling/cmake/toolchains/**', '.devcontainer/Dockerfile') }}-${{ github.run_id }}
 
       # Saved even when the build fails, so the next run starts from the ports that were built.
       - name: Save the vcpkg binary cache
@@ -132,7 +132,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/vcpkg-cache
-          key: vcpkg-android-${{ matrix.abi }}-${{ hashFiles('vcpkg.json', 'tooling/android/vcpkg.json', 'tooling/vcpkg-ports/**', 'tooling/triplets/**', 'tooling/cmake/toolchains/**', '.devcontainer/Dockerfile') }}-${{ github.run_id }}
+          key: vcpkg-android-${{ matrix.abi }}-${{ hashFiles('vcpkg.json', 'packages/tooling/android/vcpkg.json', 'vendors/vcpkg-ports/**', 'packages/tooling/triplets/**', 'packages/tooling/cmake/toolchains/**', '.devcontainer/Dockerfile') }}-${{ github.run_id }}
 
       - name: Delete the older compiler caches
         if: ${{ !cancelled() }}
@@ -233,14 +233,14 @@ jobs:
             !apps/launcher/src-tauri/gen/android/.gradle
           retention-days: 7
 
-      # What scripts/launcher.sh writes before a build: the UI's fonts and the bundle's notices.
+      # What packages/tooling/launcher.sh writes before a build: the UI's fonts and the bundle's notices.
       - name: Fonts and notices
         run: |
-          fonts=content/packs/game/ui/fonts
+          fonts=packages/content/packs/game/ui/fonts
           mkdir -p apps/launcher/ui/fonts apps/launcher/src-tauri/notices
           cp "$fonts/noto_sans_regular.ttf" "$fonts/noto_sans_bold.ttf" "$fonts/noto_sans_license.txt" apps/launcher/ui/fonts/
           cp LICENSE apps/launcher/src-tauri/notices/LICENSE
-          (cd apps/launcher/src-tauri && python3 ../../../scripts/package/third_party_notices.py launcher \
+          (cd apps/launcher/src-tauri && python3 ../../../packages/tooling/package/third_party_notices.py launcher \
             --manifest-path Cargo.toml --target aarch64-linux-android \
             --extra "Noto Sans (the font)=../ui/fonts/noto_sans_license.txt" \
             --out notices/THIRD_PARTY_NOTICES.txt)
@@ -253,7 +253,7 @@ jobs:
           path: ${{ runner.temp }}/builds
 
       # The game, the phone's dwx, the extractor version and the cooked team packs, per ABI, as
-      # scripts/android.sh stages them on a computer. Gradle packs each ABI's jniLibs into its APK.
+      # packages/tooling/android.sh stages them on a computer. Gradle packs each ABI's jniLibs into its APK.
       - name: The game in the APK
         run: |
           packs="$RUNNER_TEMP/builds/android-host/packs"
@@ -263,7 +263,7 @@ jobs:
               echo "::warning::no game for $abi"
               continue
             fi
-            DWE_TEAM_PACKS="$packs" scripts/stage_android_game.sh "$build" "$abi"
+            DWE_TEAM_PACKS="$packs" packages/tooling/stage_android_game.sh "$build" "$abi"
           done
 
       # A debug APK, signed with the debug key, without the Rust debug info that made it 140 MB; one

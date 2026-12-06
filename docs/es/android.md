@@ -14,7 +14,7 @@ contenido y el lado del juego.
 |---|---|---|
 | Launcher | `MainActivity`, la actividad de Tauri con la UI web del launcher | `apps/launcher` (el mismo crate que en PC, compilado como `libdwe_launcher.so`) |
 | Lector de discos | `libdwx.so`: el programa `dwx` con nombre de biblioteca, uno por ABI | `apps/dwx`, compilado con el NDK |
-| Juego | `DweActivity` (SDL, proceso `:game`) con `libdwe-game.so` y los paquetes del equipo | `apps/game`, preparado por `scripts/stage_android_game.sh` |
+| Juego | `DweActivity` (SDL, proceso `:game`) con `libdwe-game.so` y los paquetes del equipo | `apps/game`, preparado por `packages/tooling/stage_android_game.sh` |
 
 Android solo deja que una app ejecute programas desde su propia carpeta de bibliotecas, así que `dwx` va empaquetado
 como `lib/<abi>/libdwx.so` y el APK mantiene sus bibliotecas extraídas (`useLegacyPackaging`). Android lo instala en
@@ -131,12 +131,12 @@ busca `SDL_main` por defecto). Es una fachada delgada: cada tarea vive en su pro
 | `DweConstants` | Valores compartidos con el launcher y el juego: la etiqueta del log, `game.running`, `packs` |
 | `RestartActivity` | Vuelve al launcher cuando el juego termina |
 
-El juego los llama por nombre y firma JNI (`apps/game/src/android/activity_methods.hpp`), así que renombrar uno rompe
-el juego sin aviso. Cada llamada pasa por `callActivity` (`android/android_activity.cpp`), que guarda la clase de la
+El juego los llama por nombre y firma JNI (`apps/game/src/platform/android/ActivityMethods.hpp`), así que renombrar uno rompe
+el juego sin aviso. Cada llamada pasa por `callActivity` (`platform/android/AndroidActivity.cpp`), que guarda la clase de la
 actividad como referencia global y el id de cada método tras la primera búsqueda (ambos valen en cualquier hilo; el
 `JNIEnv` se pide a SDL en cada llamada, porque es por hilo), limpia cualquier excepción de Java y libera sus
 referencias locales. Una llamada fallida da lo que leen los sensores sin bisagra ni batería
-(`android/sensor_fallbacks.hpp`); fuera de Android cada llamada dice que no hay actividad:
+(`platform/android/SensorFallbacks.hpp`); fuera de Android cada llamada dice que no hay actividad:
 
 | Método | Firma | Respuesta |
 |---|---|---|
@@ -203,9 +203,9 @@ no aplica. Cada texto nuevo está en los nueve idiomas.
 de Android. No tiene disparador propio en `main`: `release.yml` lo llama (`workflow_call`) en cada release cuyos APK
 cambiaron, así que un merge los compila una sola vez, y *Actions → Android → Run workflow* los compila a mano.
 
-El APK de la CI es la app entera, como la compila `scripts/android.sh` en la máquina de quien desarrolla: el launcher,
+El APK de la CI es la app entera, como la compila `packages/tooling/android.sh` en la máquina de quien desarrolla: el launcher,
 la biblioteca del motor, el `dwx` del teléfono y los paquetes del equipo cocinados. Cada trabajo de compilación ejecuta
-`scripts/android/build_ci.sh <preset>` en la imagen de desarrollo, con su propia caché binaria de vcpkg y su caché del
+`packages/tooling/android/build_ci.sh <preset>` en la imagen de desarrollo, con su propia caché binaria de vcpkg y su caché del
 compilador (`vcpkg-android-<abi>-`, `ccache-android-<abi>-`; las copias más viejas se borran, así que queda una por
 trabajo):
 
@@ -214,10 +214,10 @@ trabajo):
      `arm64-android-libcxx` y `x64-android-libcxx` compilan `libdwe-game.so` y el `dwx` del teléfono (targets `game` y
      `dwx_cli`, con `DWE_PACKAGE`, el manifiesto raíz con SDL3 y el resto de las bibliotecas del juego). Las
      herramientas del host (slangc para los shaders) salen del triplete `x64-linux-libcxx-release`.
-   - `host` (preset `linux-dwx`): un `dwx` para el runner, `DWE_DWX_ONLY` con el manifiesto `tooling/android/vcpkg.json`,
-     cocina los paquetes del equipo en archivos `.pak` (`scripts/package/cook_team_packs.sh`); no llevan nada leído de un
+   - `host` (preset `linux-dwx`): un `dwx` para el runner, `DWE_DWX_ONLY` con el manifiesto `packages/tooling/android/vcpkg.json`,
+     cocina los paquetes del equipo en archivos `.pak` (`packages/tooling/package/cook_team_packs.sh`); no llevan nada leído de un
      disco, así que los mismos bytes sirven para los dos ABI.
-2. **apk**: `scripts/stage_android_game.sh <build> <abi>` prepara para cada ABI `libdwe-game.so` y `libdwx.so` sin
+2. **apk**: `packages/tooling/stage_android_game.sh <build> <abi>` prepara para cada ABI `libdwe-game.so` y `libdwx.so` sin
    símbolos en `jniLibs/<abi>`, y los paquetes y `EXTRACTOR_VERSION` en los assets. Después JDK 17, el SDK de Android,
    los targets de Rust para Android y la CLI de Tauri compilan el launcher (`tauri android build --debug`) alrededor,
    firmado con la clave de depuración y sin la información de depuración de Rust.
@@ -228,11 +228,11 @@ trabajo):
 
 ### En las releases
 
-Cada release (`release.yml`, docs/es/modules/apps/launcher.md) lleva los dos APK, cada uno con su `.sig` como los demás
+Cada release (`release.yml`, apps/docs/es/modules/apps/launcher.md) lleva los dos APK, cada uno con su `.sig` como los demás
 archivos del launcher, y promoverla a la release estable los conserva. Plan decide con
-`scripts/ci/launcher_reuse.sh --android` si se compilan de nuevo: solo cuando cambió algo de lo que se compilan desde la
+`packages/tooling/ci/launcher_reuse.sh --android` si se compilan de nuevo: solo cuando cambió algo de lo que se compilan desde la
 release anterior (el launcher, los paquetes del juego y de `dwx` con todo aquello de lo que dependen, como los lista
-`scripts/packages.py inputs 'game...' 'dwx...'` sin sus pruebas, el contenido, los archivos de la toolchain, la imagen de
+`packages/tooling/packages.py inputs 'game...' 'dwx...'` sin sus pruebas, el contenido, los archivos de la toolchain, la imagen de
 desarrollo, los scripts de Android, `android.yml` o `release.yml`), o cuando esa release no los tiene o no llevan los
 valores de esta ejecución. Si no, se publican otra vez sus APK tal cual. Como los APK llevan el juego, la mayoría de los
 merges los recompilan: los trabajos de compilación corren junto a los demás de la release, así que con las cachés
@@ -268,10 +268,10 @@ ningún APK nuevo puede actualizar la app instalada: cada jugador tiene que desi
 contenido, las partidas y los paquetes), e instalar la nueva. Si se filtra, cualquiera puede publicar una actualización para
 las apps instaladas: hay que cambiarlo, con el mismo coste de desinstalar.
 
-### La compilación de desarrollo (`scripts/android.sh`)
+### La compilación de desarrollo (`packages/tooling/android.sh`)
 
-`scripts/android.sh` es la entrada (comandos `doctor`, `build`, `package`, `install`, `run`, `log` y `all`, el de
-por defecto; `--help` lista las opciones). Sus partes viven en `scripts/android/`, un archivo por tarea:
+`packages/tooling/android.sh` es la entrada (comandos `doctor`, `build`, `package`, `install`, `run`, `log` y `all`, el de
+por defecto; `--help` lista las opciones). Sus partes viven en `packages/tooling/android/`, un archivo por tarea:
 
 | Archivo | Tarea |
 |---|---|
@@ -282,7 +282,7 @@ por defecto; `--help` lista las opciones). Sus partes viven en `scripts/android/
 | `device.sh` | Elige el teléfono, instala, arranca y lee su registro |
 | `build_ci.sh` | Las compilaciones de la CI en la imagen de desarrollo: el juego y `dwx` de un ABI, o el `dwx` del host que cocina los paquetes |
 
-`scripts/stage_android_game.sh` también carga `lib.sh`. De qué protegen los scripts:
+`packages/tooling/stage_android_game.sh` también carga `lib.sh`. De qué protegen los scripts:
 
 - cmake quiere el NDK en la forma del sistema (`C:\...` en Windows) y el empaquetador en la del shell (`/c/...`);
   se desactiva la reescritura de rutas de Git Bash (`MSYS_NO_PATHCONV`) para que las rutas reales de Windows lleguen
@@ -310,12 +310,12 @@ rama de desarrollo de LLVM 22), con `c++_static` (libc++ enlazada dentro de `lib
 estática en Linux y macOS), Android 13 (API 33) como mínimo de la app (el del juego) y páginas de 16 KB. Cuando va por detrás de lo que usa el
 código, en este orden: un shim pequeño en `core`, como el que el motor tiene para `std::from_chars` de coma flotante
 con la libc++ antigua de Apple (`core/number_text.hpp`); un NDK más nuevo; o nuestro propio Clang y libc++ compilados
-para Android contra el sysroot del NDK, como hace `scripts/package/macos_cross_libs.sh` para los Mac Intel.
+para Android contra el sysroot del NDK, como hace `packages/tooling/package/macos_cross_libs.sh` para los Mac Intel.
 
-La parte de CMake vive en `tooling/cmake/toolchains/android-ndk-libcxx.cmake`, compartida por los presets del motor
+La parte de CMake vive en `packages/tooling/cmake/toolchains/android-ndk-libcxx.cmake`, compartida por los presets del motor
 y los tripletes `arm64-android-libcxx` y `x64-android-libcxx`:
 
-- `tooling/cmake/find_android_ndk.cmake` busca el NDK: `DWE_ANDROID_NDK`, luego `ANDROID_NDK_HOME`, luego el NDK más
+- `packages/tooling/cmake/find_android_ndk.cmake` busca el NDK: `DWE_ANDROID_NDK`, luego `ANDROID_NDK_HOME`, luego el NDK más
   nuevo del SDK (`ANDROID_HOME`, `ANDROID_SDK_ROOT` o la carpeta de Android Studio en Windows). Se detiene con un
   mensaje claro antes de que la detección de compiladores de CMake o de vcpkg falle con otro que no tiene que ver, y
   exporta `ANDROID_NDK_HOME`, que lee el toolchain de Android del propio vcpkg.

@@ -2,9 +2,9 @@
 
 [[ -z "${ANDROID_ROOT:-}" ]] || return 0
 
-ANDROID_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+ANDROID_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 readonly ANDROID_ROOT
-readonly ANDROID_ENTRY="scripts/android.sh"
+readonly ANDROID_ENTRY="packages/tooling/android.sh"
 readonly ANDROID_PACKAGE="org.indiemoddinggames.dwe"
 readonly ANDROID_ACTIVITY="$ANDROID_PACKAGE.MainActivity"
 readonly ANDROID_PRESET="android-arm64-release"
@@ -50,7 +50,7 @@ game_library() { echo "$1/apps/game/libdwe-game.so"; }
 
 phone_dwx() { echo "$1/apps/dwx/dwx"; }
 
-readonly EXTRACTOR_VERSION_HEADER="packages/engine/assets/include/dwe/assets/extractor_version.hpp"
+readonly EXTRACTOR_VERSION_HEADER="packages/engine/assets/src/AssetsExtractorVersion.hpp"
 
 extractor_version() {
   sed -n 's/.*ExtractorVersion = \([0-9]*\);.*/\1/p' "$ANDROID_ROOT/$EXTRACTOR_VERSION_HEADER"
@@ -62,10 +62,10 @@ cook_team_packs_into() {
   local folder="$1" dwx="$2" pack
   rm -rf "$folder"
   mkdir -p "$folder"
-  for pack in "$ANDROID_ROOT"/content/packs/*/; do
+  for pack in "$ANDROID_ROOT"/packages/content/packs/*/; do
     [[ ! -f "$pack/pack.yaml" ]] || cp -r "${pack%/}" "$folder/"
   done
-  "$ANDROID_ROOT/scripts/package/cook_team_packs.sh" "$folder" "$dwx"
+  "$ANDROID_ROOT/packages/tooling/package/cook_team_packs.sh" "$folder" "$dwx"
 }
 
 find_sdk() {
