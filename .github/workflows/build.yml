@@ -256,7 +256,19 @@ jobs:
           config=()
           [ -z "$DWE_LAUNCHER_PUBKEY" ] \
             || config=(--config "{\"plugins\":{\"updater\":{\"pubkey\":\"$DWE_LAUNCHER_PUBKEY\"}}}")
-          tauri android build --ci --debug --apk --split-per-abi "${config[@]}" --target aarch64 x86_64
+          for attempt in 1 2 3; do
+            log="$RUNNER_TEMP/tauri-android-build-$attempt.log"
+            set +e
+            tauri android build --ci --debug --apk --split-per-abi "${config[@]}" --target aarch64 x86_64 2>&1 | tee "$log"
+            status=${PIPESTATUS[0]}
+            set -e
+            [ "$status" -eq 0 ] && exit 0
+            if ! grep -Eiq '429|Too Many Requests' "$log" || [ "$attempt" -eq 3 ]; then
+              exit "$status"
+            fi
+            echo "Gradle hit Maven Central's HTTP 429 rate limit; retrying in $((attempt * 20)) seconds (attempt $((attempt + 1))/3)."
+            sleep $((attempt * 20))
+          done
 
       # Named as the release names them, by the launcher's version.
       - name: Gather the APK
