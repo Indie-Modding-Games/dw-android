@@ -16,7 +16,7 @@ permissions:
   contents: read
   # The development image in GitHub's container registry.
   packages: read
-  # Deleting the older copies of this workflow's caches (one is kept per ABI).
+  # Deleting the older copies of this workflow's caches (one is kept per ABI) and making room for them.
   actions: write
 
 env:
@@ -117,38 +117,24 @@ jobs:
             ! -path '*/downloads/*' | head -1)"
           echo "vcpkg=$([[ -n "$new" ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
 
-      - name: Delete the older vcpkg binary caches
-        if: ${{ !cancelled() && steps.added.outputs.vcpkg == 'true' }}
-        continue-on-error: true
-        uses: ./.github/actions/trim-caches
-        with:
-          prefix: vcpkg-android-${{ matrix.abi }}-
-          keep: vcpkg-android-${{ matrix.abi }}-${{ hashFiles('vcpkg.json', 'packages/tooling/android/vcpkg.json', 'vendors/vcpkg-ports/**', 'packages/tooling/triplets/**', 'packages/tooling/cmake/toolchains/**', '.devcontainer/Dockerfile') }}-${{ github.run_id }}
-
       # Saved even when the build fails, so the next run starts from the ports that were built.
       - name: Save the vcpkg binary cache
         if: ${{ !cancelled() && steps.added.outputs.vcpkg == 'true' }}
         continue-on-error: true
-        uses: actions/cache/save@v4
+        uses: ./.github/actions/save-cache
         with:
-          path: ${{ runner.temp }}/vcpkg-cache
+          prefix: vcpkg-android-${{ matrix.abi }}-
           key: vcpkg-android-${{ matrix.abi }}-${{ hashFiles('vcpkg.json', 'packages/tooling/android/vcpkg.json', 'vendors/vcpkg-ports/**', 'packages/tooling/triplets/**', 'packages/tooling/cmake/toolchains/**', '.devcontainer/Dockerfile') }}-${{ github.run_id }}
-
-      - name: Delete the older compiler caches
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        uses: ./.github/actions/trim-caches
-        with:
-          prefix: ccache-android-${{ matrix.abi }}-
-          keep: ccache-android-${{ matrix.abi }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/vcpkg-cache
 
       - name: Save the compiler cache
         if: ${{ !cancelled() }}
         continue-on-error: true
-        uses: actions/cache/save@v4
+        uses: ./.github/actions/save-cache
         with:
-          path: ${{ runner.temp }}/ccache
+          prefix: ccache-android-${{ matrix.abi }}-
           key: ccache-android-${{ matrix.abi }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/ccache
 
       - name: Show the logs of a failed vcpkg step
         if: failure()
@@ -173,6 +159,8 @@ jobs:
     needs: build
     # Built even when a build job failed, so the launcher's own problems show in the same run; an APK
     # without the game is only a warning here, and release.yml's publish job refuses it.
+    # No Gradle or Rust caches: their actions save them past the cache budget (packages/tooling/ci/cache_budget.py),
+    # and it only runs when Android changed and on Mondays.
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -189,10 +177,6 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-          cache: gradle
-          cache-dependency-path: |
-            apps/launcher/src-tauri/gen/android/**/*.gradle*
-            apps/launcher/src-tauri/gen/android/**/gradle-wrapper.properties
 
       - name: Android SDK and NDK
         run: |
@@ -203,11 +187,6 @@ jobs:
 
       - name: Rust Android targets
         run: rustup target add aarch64-linux-android x86_64-linux-android
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: apps/launcher/src-tauri
-          key: android
 
       - name: Tauri CLI
         run: npm install -g "@tauri-apps/cli@$TAURI_CLI_VERSION"
