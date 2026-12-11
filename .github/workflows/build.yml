@@ -159,8 +159,8 @@ jobs:
     needs: build
     # Built even when a build job failed, so the launcher's own problems show in the same run; an APK
     # without the game is only a warning here, and release.yml's publish job refuses it.
-    # No Gradle or Rust caches: their actions save them past the cache budget (packages/tooling/ci/cache_budget.py),
-    # and it only runs when Android changed and on Mondays.
+    # No Rust cache: it only runs when Android changed and on Mondays. Gradle's downloads are cached (within the
+    # cache budget, packages/tooling/ci/cache_budget.py): fetched fresh each time they hit Maven Central's rate limit.
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -247,6 +247,16 @@ jobs:
 
       # A debug APK, signed with the debug key, without the Rust debug info that made it 140 MB; one
       # APK per ABI. The public key checks the team's packs before they are installed.
+      - name: Restore Gradle's downloads
+        id: gradle-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+          key: gradle-android-${{ hashFiles('apps/launcher/src-tauri/gen/android/**/*.gradle*', 'apps/launcher/src-tauri/gen/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-android-
+
       - name: Build the APK
         working-directory: apps/launcher
         env:
@@ -263,12 +273,24 @@ jobs:
             status=${PIPESTATUS[0]}
             set -e
             [ "$status" -eq 0 ] && exit 0
-            if ! grep -Eiq '429|Too Many Requests' "$log" || [ "$attempt" -eq 3 ]; then
+            if ! grep -Eiq 'status code 429|429 Too Many Requests' "$log" || [ "$attempt" -eq 3 ]; then
               exit "$status"
             fi
-            echo "Gradle hit Maven Central's HTTP 429 rate limit; retrying in $((attempt * 20)) seconds (attempt $((attempt + 1))/3)."
-            sleep $((attempt * 20))
+            echo "Gradle hit Maven Central's HTTP 429 rate limit; retrying in $((attempt * 60)) seconds (attempt $((attempt + 1))/3)."
+            sleep $((attempt * 60))
           done
+
+      # Only Gradle's downloads (no build outputs), kept when the set changed, so the next APK fetches nothing.
+      - name: Save Gradle's downloads
+        if: success() && steps.gradle-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: ./.github/actions/save-cache
+        with:
+          prefix: gradle-android-
+          key: gradle-android-${{ hashFiles('apps/launcher/src-tauri/gen/android/**/*.gradle*', 'apps/launcher/src-tauri/gen/android/gradle/wrapper/gradle-wrapper.properties') }}
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
 
       # Named as the release names them, by the launcher's version.
       - name: Gather the APK
