@@ -107,8 +107,9 @@ El launcher escribe algunas elecciones del jugador en el `settings.yaml` del jue
 | `touch_opacity` | porcentaje, entre 30 y 100 | 100 | Opacidad de los botones en pantalla |
 | `launcher_auto_start`, `launcher_download_on_notice` | `true`, `false` | sin escribir | Solo se conservan, para que el juego no las pierda al guardar el archivo |
 
-Hoy ninguna página del launcher escribe `refresh_rate`, `touch_scale` ni `touch_opacity`: el juego las aplica solo
-cuando el archivo las tiene.
+Ninguna página del launcher escribe `refresh_rate`, `touch_scale` ni `touch_opacity`: las escribe la página de
+opciones del propio juego (Tamaño de los botones y Opacidad de los botones en Interfaz, Frecuencia de actualización en
+Gráficos, cada una solo donde aplica), que aplica el cambio al momento y lo guarda en el archivo.
 
 ## La activity del juego (`apps/game/android`)
 

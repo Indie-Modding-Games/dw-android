@@ -103,8 +103,9 @@ The launcher writes some of the player's choices into the game's `settings.yaml`
 | `touch_opacity` | percent, kept within 30–100 | 100 | Opacity of the on-screen buttons |
 | `launcher_auto_start`, `launcher_download_on_notice` | `true`, `false` | not written | Only kept, so the game's own save of the file does not lose them |
 
-Today no launcher page writes `refresh_rate`, `touch_scale` or `touch_opacity`: the game applies them only when the
-file has them.
+No launcher page writes `refresh_rate`, `touch_scale` or `touch_opacity`: the game's own options page does (Button
+size and Button opacity under Interface, Refresh rate under Graphics, each listed only where it applies), applying the
+change at once and saving it to the file.
 
 ## The game's activity (`apps/game/android`)
 
