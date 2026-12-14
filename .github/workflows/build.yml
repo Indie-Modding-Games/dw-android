@@ -160,7 +160,8 @@ jobs:
     # Built even when a build job failed, so the launcher's own problems show in the same run; an APK
     # without the game is only a warning here, and release.yml's publish job refuses it.
     # No Rust cache: it only runs when Android changed and on Mondays. Gradle's downloads are cached (within the
-    # cache budget, packages/tooling/ci/cache_budget.py): fetched fresh each time they hit Maven Central's rate limit.
+    # cache budget, packages/tooling/ci/cache_budget.py), and a cold cache fetches them from Google's mirror of Maven
+    # Central (packages/tooling/ci/maven_mirror.gradle), which doesn't rate-limit the shared runners.
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -256,6 +257,9 @@ jobs:
             ~/.gradle/wrapper/dists
           key: gradle-android-${{ hashFiles('apps/launcher/src-tauri/gen/android/**/*.gradle*', 'apps/launcher/src-tauri/gen/android/gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: gradle-android-
+
+      - name: Fetch Maven Central through Google's mirror
+        run: install -D -m 644 packages/tooling/ci/maven_mirror.gradle ~/.gradle/init.d/maven_mirror.gradle
 
       - name: Build the APK
         working-directory: apps/launcher
