@@ -3,8 +3,9 @@ name: Android
 # The Android app (apps/docs/architecture/android.md): the game and dwx cross-compiled with the NDK, the
 # team's packs cooked by a dwx built for the runner, the launcher built with Tauri around them, one
 # APK per ABI signed with the debug key. release.yml calls this workflow for its releases, and its
-# publish job signs the APKs again with the release key; by hand (Actions > Android > Run workflow)
-# it only builds them.
+# publish job signs the APKs again with the release key; ci.yml calls it for a pull request that
+# touches what the APKs are built from, which saves no cache and must give APKs with the game; by
+# hand (Actions > Android > Run workflow) it only builds them.
 on:
   workflow_call:
     secrets:
@@ -119,7 +120,7 @@ jobs:
 
       # Saved even when the build fails, so the next run starts from the ports that were built.
       - name: Save the vcpkg binary cache
-        if: ${{ !cancelled() && steps.added.outputs.vcpkg == 'true' }}
+        if: ${{ !cancelled() && steps.added.outputs.vcpkg == 'true' && github.event_name != 'pull_request' }}
         continue-on-error: true
         uses: ./.github/actions/save-cache
         with:
@@ -128,7 +129,7 @@ jobs:
           path: ${{ runner.temp }}/vcpkg-cache
 
       - name: Save the compiler cache
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && github.event_name != 'pull_request' }}
         continue-on-error: true
         uses: ./.github/actions/save-cache
         with:
@@ -286,7 +287,7 @@ jobs:
 
       # Only Gradle's downloads (no build outputs), kept when the set changed, so the next APK fetches nothing.
       - name: Save Gradle's downloads
-        if: success() && steps.gradle-cache.outputs.cache-hit != 'true'
+        if: success() && steps.gradle-cache.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
         continue-on-error: true
         uses: ./.github/actions/save-cache
         with:
@@ -331,3 +332,12 @@ jobs:
           # "Re-run failed jobs" after a failed build job builds the APK again in the same run.
           overwrite: true
           retention-days: 14
+
+      # A pull request's APKs must be what release.yml's publish job accepts (packages/tooling/ci/publish_checks.py).
+      - name: Check that the APKs hold the game
+        if: github.event_name == 'pull_request'
+        run: |
+          for abi in arm64:arm64-v8a x86_64:x86_64; do
+            python3 -B packages/tooling/ci/publish_checks.py apk-files --abi "${abi#*:}" \
+              --apk "$(ls "$RUNNER_TEMP"/apk/dwe-launcher_*_android-"${abi%%:*}".apk)"
+          done
