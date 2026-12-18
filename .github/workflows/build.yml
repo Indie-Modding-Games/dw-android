@@ -75,6 +75,23 @@ jobs:
       - name: Development image
         run: packages/tooling/ci/image.sh dev
 
+      # The linux check's dependencies, saved on main by release.yml's pr-caches job: the same
+      # x64-linux-libcxx-release packages as the host's dwx and the game's host tools (Slang), so this
+      # workflow's own cache keeps only what they lack.
+      - name: Restore the linux check's vcpkg binary cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/vcpkg-cache
+          key: vcpkg-ci-linux-x86_64-${{ hashFiles('vcpkg.json', 'vendors/vcpkg-ports/**', 'packages/tooling/triplets/**', 'packages/tooling/cmake/toolchains/**', '.devcontainer/Dockerfile') }}
+          restore-keys: vcpkg-ci-linux-x86_64-
+
+      - name: List the packages that cache holds
+        run: |
+          mkdir -p "$RUNNER_TEMP/vcpkg-cache"
+          find "$RUNNER_TEMP/vcpkg-cache" -path "$RUNNER_TEMP/vcpkg-cache/downloads" -prune \
+            -o -name '*.zip' -type f -printf '%P\n' >"$RUNNER_TEMP/shared-packages.txt"
+          echo "$(wc -l <"$RUNNER_TEMP/shared-packages.txt") packages from the linux check's cache"
+
       - name: Restore the vcpkg binary cache
         uses: actions/cache/restore@v4
         with:
@@ -107,6 +124,14 @@ jobs:
             -v "$DWE_CCACHE_DIR:/cache/ccache" dwe-dev \
             bash -c "ccache --evict-older-than $(($(date +%s) - DWE_JOB_START + 60))s; ccache --show-stats" \
             || true
+
+      # What the linux check's cache holds, what this build did not use and the big downloads go, so
+      # the copy saved fits in the repository's cache space.
+      - name: Delete what the next run does not need from the vcpkg binary cache
+        if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+        run: >-
+          packages/tooling/ci/prune_vcpkg_cache.sh --shared "$RUNNER_TEMP/shared-packages.txt"
+          "$RUNNER_TEMP/vcpkg-cache" ${{ steps.build.outcome == 'success' && format('build/{0}', matrix.preset) || '' }}
 
       # Only when a port was built: an unchanged copy is not saved again. The older copies go first,
       # so the repository's cache space keeps one per ABI.
