@@ -1,18 +1,19 @@
 # Android launcher
 
-The launcher (`apps/launcher`, Tauri 2) also builds as an Android app. It does on a phone what it does on PC: it reads
+The launcher ([dw-launcher](https://github.com/Indie-Modding-Games/dw-launcher), Tauri 2) also builds as an Android app. It does on a phone what it does on PC: it reads
 the player's own disc image with `dwx`, with the same screens, choices and progress, and keeps the extracted content
 ready for the game. Nothing of the original game is in the app. The decision is in
 [ADR 0027](../adr/0027-android-as-a-target.md). The game is in the same APK, as a second activity in its own process:
 this page ends at the [hand-off](#hand-off-to-the-game), and
-[android-launcher-bridge.md](android-launcher-bridge.md) describes the one-app build, the content writes and the game's
-side.
+[android-bridge.md](https://github.com/Indie-Modding-Games/dw-launcher/blob/main/docs/android-bridge.md) in dw-launcher describes the one-app build, the content writes and
+the game's side. The launcher and its APK live in dw-launcher; this repository builds the engine for Android and
+publishes the [game bundle](../modules/apps/launcher.md#the-android-game-bundle) the APK carries.
 
 ## What the APK holds
 
 | Part | On Android | From |
 |---|---|---|
-| Launcher | `MainActivity`, Tauri's activity with the launcher's web UI | `apps/launcher` (the same crate as on PC, built as `libdwe_launcher.so`) |
+| Launcher | `MainActivity`, Tauri's activity with the launcher's web UI | [dw-launcher](https://github.com/Indie-Modding-Games/dw-launcher) (the same crate as on PC, built as `libdwe_launcher.so`) |
 | Disc reader | `libdwx.so`: the `dwx` program under a library's name, one per ABI | `apps/dwx`, cross-compiled with the NDK |
 | Game | `DweActivity` (SDL, process `:game`) with `libdwe-game.so` and the team's packs | `apps/game`, staged by `packages/tooling/stage_android_game.sh` |
 
@@ -42,7 +43,7 @@ The *Install from disc* screen is the PC one. Only how the file arrives changes:
 3. **Extract.** From there it is the PC flow on the copy: identify, extract, cook `base.pak`, the same errors (another
    region, not the game, a damaged image) and the same results.
 4. **Write.** The cooked result is written into `files/content` by `DirectStorage` (hashes, journal, rollback:
-   [android-launcher-bridge.md](android-launcher-bridge.md#writing-the-content-directstorage)).
+   [android-launcher-bridge.md](https://github.com/Indie-Modding-Games/dw-launcher/blob/main/docs/android-bridge.md#writing-the-content-directstorage)).
 5. **Clean up.** Once the read ends, well or not, the copy is deleted: it is as large as the disc. The install record still names
    it, so when a new `dwx` must read the disc again the launcher shows the PC notice that the disc moved, and the player
    picks it again.
@@ -196,12 +197,13 @@ not apply. Every new string is in the nine languages.
 
 ## Building
 
-`.github/workflows/android.yml` builds the APKs on GitHub's runners; the project's containers have no Android SDK. It
-has no trigger of its own on `main`: `release.yml` calls it (`workflow_call`) for every release whose APKs changed, so
-a merge builds them once, and *Actions → Android → Run workflow* builds them by hand.
+`.github/workflows/android.yml` builds the engine for Android on GitHub's runners; the project's containers have no
+Android SDK. It has no trigger of its own on `main`: `release.yml` calls it (`workflow_call`), and
+*Actions → Android → Run workflow* runs it by hand. It no longer builds the APK: the launcher and its APK live in
+[dw-launcher](https://github.com/Indie-Modding-Games/dw-launcher), whose release takes the game from the bundle this workflow publishes.
 
-The CI APK is the whole app, as `packages/tooling/android.sh` builds it on a developer's machine: the launcher, the engine's
-library, the phone's `dwx` and the cooked team packs. Each build job runs `packages/tooling/android/build_ci.sh <preset>` in the
+The CI builds what the APK needs from this repository: the engine's library, the phone's `dwx` and the cooked team
+packs. Each build job runs `packages/tooling/android/build_ci.sh <preset>` in the
 development image, with its own vcpkg binary cache and compiler cache (`vcpkg-android-<abi>-`, `ccache-android-<abi>-`;
 the older copies are deleted, so one per job is kept):
 
@@ -213,30 +215,19 @@ the older copies are deleted, so one per job is kept):
    - `host` (preset `linux-dwx`): a `dwx` for the runner, `DWE_DWX_ONLY` with the manifest `packages/tooling/android/vcpkg.json`,
      cooks the team's packs into `.pak` archives (`packages/tooling/package/cook_team_packs.sh`); they hold nothing read from a
      disc, so the same bytes serve both ABIs.
-2. **apk**: `packages/tooling/stage_android_game.sh <build> <abi>` stages each ABI's stripped `libdwe-game.so` and `libdwx.so`
-   into `jniLibs/<abi>`, and the packs and `EXTRACTOR_VERSION` into the assets. Then JDK 17, the Android SDK, the Rust
-   Android targets and the Tauri CLI build the launcher (`tauri android build --debug`) around them, signed with the
-   debug key and without the Rust debug info.
-   Like the computers' launchers it carries the beta gateway, the beta key, the links and the public key that checks the
-   team's packs (the repository's variables and `DWE_BETA_KEY`), and a step checks they are in `libdwe_launcher.so`. One
-   APK per ABI makes the `launcher-android` artifact: `dwe-launcher_<launcher version>_android-arm64.apk` and
-   `dwe-launcher_<launcher version>_android-x86_64.apk`.
+2. **bundle**: `packages/tooling/stage_android_game.sh <build> <abi>` stages each ABI's stripped `libdwe-game.so` and
+   `libdwx.so` into `jniLibs/<abi>`, and the packs and `EXTRACTOR_VERSION` into `assets/`. They are packed as
+   `dwe-android-game-<version>.tar.xz` ([the Android game bundle](../modules/apps/launcher.md#the-android-game-bundle));
+   dw-launcher's release builds the APKs around it.
 
 ### In the releases
 
-Every release (`release.yml`, apps/docs/modules/apps/launcher.md) carries both APKs, each with its `.sig` like the
-launcher's other files, and promoting it to the stable release keeps them. Plan decides with
-`packages/tooling/ci/launcher_reuse.sh --android` whether they are built again: only when something they are built from changed
-since the previous release (the launcher, the game's and `dwx`'s packages and everything they depend on, as
-`packages/tooling/packages.py inputs 'game...' 'dwx...'` lists them without their tests, the content, the toolchain files, the
-development image, the Android scripts, `android.yml` or `release.yml`), or when that release
-lacks them or they do not carry this run's values. Otherwise its APKs are published again as they are. Since the APKs
-carry the game, most merges rebuild them: the build jobs run beside the release's other jobs, so with warm caches the
-APKs make such a release about 20 minutes long, and a cold vcpkg cache (a new port, triplet or image) about an hour,
-once. The `android`
-job runs on ubuntu beside the other jobs, and only the publish job holds the keystore: it signs the APKs built in that
-run again with the release key (`apksigner`), checks that every APK, reused ones too, has the game
-(`libdwe-game.so`, `libdwx.so`, `assets/packs/game.pak`, `assets/EXTRACTOR_VERSION`) and that key's certificate alone, and only then signs them for the release like the other files. They stay debug builds (Gradle's
+Every release (`release.yml`, [Publishing a release](../modules/apps/launcher.md#publishing-a-release)) carries
+`dwe-android-game-<version>.tar.xz` with its `.sig` and the phone's packs (`android-aarch64` in `game-manifest.json`).
+The APKs come from dw-launcher's release `v<launcher version>`: plan either reuses the previous release's signed APKs
+or fetches them, and only the publish job holds the keystore: it signs fetched APKs again with the release key
+(`sign_apks.sh`, `apksigner`) and then signs them for the release like the other files. Promoting a release to
+stable keeps them. They stay debug builds (Gradle's
 `debug` type, debuggable) with another signature: the `release` type turns on R8, which would need keep rules for the
 Java that SDL and the game call through JNI and a test on a phone.
 

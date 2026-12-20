@@ -11,9 +11,11 @@ readonly ANDROID_PRESET="android-arm64-release"
 readonly ANDROID_ABI="arm64-v8a"
 readonly ANDROID_RUST_TARGET="aarch64-linux-android"
 readonly ANDROID_BUILD="$ANDROID_ROOT/build/$ANDROID_PRESET"
-readonly ANDROID_LAUNCHER_DIR="$ANDROID_ROOT/apps/launcher"
+# The launcher lives in the dw-launcher repository, by default checked out beside this one.
+readonly ANDROID_LAUNCHER_DIR="${DWE_LAUNCHER_DIR:-$ANDROID_ROOT/../dw-launcher}/apps/launcher"
 readonly ANDROID_GRADLE_APP="$ANDROID_LAUNCHER_DIR/src-tauri/gen/android/app"
-readonly ANDROID_MAIN_DIR="$ANDROID_GRADLE_APP/src/main"
+# Where stage_android_game.sh stages the game: the Gradle project, or DWE_ANDROID_STAGE.
+readonly ANDROID_MAIN_DIR="${DWE_ANDROID_STAGE:-$ANDROID_GRADLE_APP/src/main}"
 readonly ANDROID_APK_DIR="$ANDROID_GRADLE_APP/build/outputs/apk/universal/debug"
 readonly ANDROID_TAURI_NPM_BIN="$HOME/.dwe-tools/tauri-cli/node_modules/.bin"
 readonly ADB_TLS_SERVICE="_adb-tls-connect"

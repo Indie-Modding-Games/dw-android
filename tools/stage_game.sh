@@ -6,6 +6,8 @@ set -euo pipefail
 # that runs on this machine (DWE_DWX) or already cooked (DWE_TEAM_PACKS, a folder of .pak files).
 #
 # Usage: packages/tooling/stage_android_game.sh [<build folder> [<abi>]]
+# DWE_ANDROID_STAGE names another folder to stage into (jniLibs/ and assets/ there), as android.yml
+# does for the game bundle the dw-launcher repository builds its APKs around.
 
 # shellcheck source=android/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/android/lib.sh"
