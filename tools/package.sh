@@ -16,6 +16,7 @@ readonly APK_INPUTS=(
   "$ANDROID_ROOT/apps/game/android"
   "$ANDROID_ROOT/vendors/sdl-android"
   "$ANDROID_ROOT/packages/content/packs"
+  "$ANDROID_ROOT/packages/ui_classic"
 )
 
 require_package_tools() {

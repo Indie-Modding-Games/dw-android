@@ -58,13 +58,14 @@ extractor_version() {
   sed -n 's/.*ExtractorVersion = \([0-9]*\);.*/\1/p' "$ANDROID_ROOT/$EXTRACTOR_VERSION_HEADER"
 }
 
-# Copies the team's pack folders (those with a pack.yaml) into <folder> and cooks them into .pak
-# archives with a dwx that runs on this machine.
+# Copies the team's and the UI's pack folders (those with a pack.yaml) into <folder> and cooks them
+# into .pak archives with a dwx that runs on this machine.
 cook_team_packs_into() {
   local folder="$1" dwx="$2" pack
   rm -rf "$folder"
   mkdir -p "$folder"
-  for pack in "$ANDROID_ROOT"/packages/content/packs/*/; do
+  for pack in "$ANDROID_ROOT"/packages/content/packs/*/ \
+    "$ANDROID_ROOT"/packages/ui_classic/packs/*/; do
     [[ ! -f "$pack/pack.yaml" ]] || cp -r "${pack%/}" "$folder/"
   done
   "$ANDROID_ROOT/packages/tooling/package/cook_team_packs.sh" "$folder" "$dwx"
