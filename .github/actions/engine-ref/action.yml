@@ -1,0 +1,26 @@
+name: Engine to build
+description: >-
+  Moves the engine submodule to another branch or commit than the pinned one (the Monday build against the engine's
+  main), with its own submodules. Without a ref it does nothing.
+inputs:
+  ref:
+    description: The engine branch or commit (empty, the pinned one)
+    required: false
+    default: ''
+  recursive:
+    description: Also update the engine's submodules (the classic UI)
+    required: false
+    default: 'true'
+runs:
+  using: composite
+  steps:
+    - if: inputs.ref != ''
+      shell: bash
+      env:
+        REF: ${{ inputs.ref }}
+        RECURSIVE: ${{ inputs.recursive }}
+      run: |
+        git -C engine fetch --depth=1 origin "$REF"
+        git -C engine checkout --detach FETCH_HEAD
+        if [ "$RECURSIVE" = true ]; then git -C engine submodule update --init --depth=1; fi
+        echo "Engine at $(git -C engine rev-parse HEAD) ($REF)"

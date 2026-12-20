@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
-# The CI's builds for the APK (.github/workflows/android.yml), in the development image:
+# The CI's builds for the game bundle (.github/workflows/build.yml), in the engine's development
+# image (dwe-dev):
 #   android-arm64-game, android-x64-game  the game and the phone's dwx, with the machine's NDK
 #       (ANDROID_NDK_HOME) mounted read-only at the same path; <out> gets apps/game/libdwe-game.so
-#       and apps/dwx/dwx, laid out as packages/tooling/stage_android_game.sh reads a build folder
+#       and apps/dwx/dwx, laid out as tools/stage_game.sh reads a build folder
 #   linux-dwx  a dwx for this machine, which cooks the team's packs into <out>/packs
 #
-# Usage: packages/tooling/android/build_ci.sh <preset> <out folder> [--configure-only]
-#   --configure-only  only cmake's configure, as ci.yml's android-configure job runs it
+# Usage: tools/build_ci.sh <preset> <out folder> [--configure-only]
 # Environment: DWE_CACHE_DIR and DWE_CCACHE_DIR (host folders for the vcpkg binary cache and the
-# compiler cache), DWE_IMAGE (default dwe-dev).
+# compiler cache), DWE_IMAGE (default dwe-dev), DWE_CCACHE_SIZE.
 set -euo pipefail
-root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+engine="$root/engine"
 preset="${1:?usage: build_ci.sh <preset> <out folder>}"
 out="${2:?usage: build_ci.sh <preset> <out folder>}"
 configure_only="${3:-}"
@@ -35,7 +36,7 @@ case "$preset" in
     ;;
   linux-dwx)
     targets="dwx_cli"
-    after="source packages/tooling/android/lib.sh
+    after="source tools/lib.sh
       cook_team_packs_into '$out/packs' 'build/$preset/apps/dwx/dwx'"
     ;;
   *)
@@ -44,11 +45,11 @@ case "$preset" in
     ;;
 esac
 
-build="cmake --build --preset '$preset' --target $targets
+build="cmake --build 'build/$preset' --target $targets
     $after"
 [[ -z "$configure_only" ]] || build=true
 
-fetch_source="$root/packages/tooling/ci/fetch_source.sh"
+fetch_source="$engine/packages/tooling/ci/fetch_source.sh"
 docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp/home "${ndk_args[@]}" \
   -e VCPKG_DOWNLOADS=/cache/vcpkg/downloads \
   -e X_VCPKG_ASSET_SOURCES="x-script,$fetch_source {url} {sha512} {dst}" \
@@ -56,6 +57,6 @@ docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp/home "${ndk_args[@]}" \
   -e CCACHE_BASEDIR="$root" -e CCACHE_NOHASHDIR=true \
   -v "$root:$root" -w "$root" -v "$out:$out" -v "$cache:/cache/vcpkg" -v "$ccache:/cache/ccache" \
   "${DWE_IMAGE:-dwe-dev}" \
-  bash -c "set -e; cmake --preset '$preset'
+  bash -c "set -e; tools/configure.sh '$preset'
     $build"
 find "$out" -type f -exec ls -l {} +

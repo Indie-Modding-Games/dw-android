@@ -1,0 +1,58 @@
+name: CI
+
+# The scripts' checks, the game's Java compiled against the Android SDK and the whole game bundle
+# (build.yml) for every pull request and every push to main, against the pinned engine. Every Monday,
+# and by hand with an engine branch or commit, the same build runs against the engine's newer code,
+# so a change there that breaks Android shows up before the submodule moves.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '0 5 * * 1'
+  workflow_dispatch:
+    inputs:
+      engine-ref:
+        description: Engine branch or commit to build (empty, the pinned one)
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+  packages: read
+  actions: write
+
+concurrency:
+  group: ci-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Scripts
+        run: |
+          shellcheck -x android.sh tools/*.sh
+          bash -n android.sh tools/*.sh
+
+      - name: The copies of the engine's pins
+        run: tools/check_pins.sh
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: The game's Java
+        run: tools/check_java.sh
+
+  bundle:
+    uses: ./.github/workflows/build.yml
+    with:
+      engine-ref: ${{ github.event_name == 'schedule' && 'main' || inputs.engine-ref || '' }}
+      save-caches: ${{ github.event_name == 'push' }}

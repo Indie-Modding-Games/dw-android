@@ -13,10 +13,9 @@ readonly APK_INPUTS=(
   "$ANDROID_LAUNCHER_DIR/src-tauri/tauri.android.conf.json"
   "$ANDROID_GRADLE_APP/src"
   "$ANDROID_LAUNCHER_DIR/ui"
-  "$ANDROID_ROOT/apps/game/android"
-  "$ANDROID_ROOT/vendors/sdl-android"
-  "$ANDROID_ROOT/packages/content/packs"
-  "$ANDROID_ROOT/packages/ui_classic"
+  "$ANDROID_ROOT/java"
+  "$ENGINE_ROOT/packages/content/packs"
+  "$ENGINE_ROOT/packages/ui_classic"
 )
 
 require_package_tools() {
@@ -31,7 +30,7 @@ stage_launcher_fonts() {
   local font from target="$ANDROID_LAUNCHER_DIR/ui/fonts"
   mkdir -p "$target"
   for font in "${LAUNCHER_FONTS[@]}"; do
-    from="$ANDROID_ROOT/$GAME_FONTS_DIR/$font"
+    from="$ENGINE_ROOT/$GAME_FONTS_DIR/$font"
     cmp -s "$from" "$target/$font" || cp "$from" "$target/"
   done
 }
@@ -48,8 +47,9 @@ cert_digest() {
 warn_foreign_dwx() {
   local folder
   folder="$(cd "$(dirname "$1")" && pwd)"
-  [[ "$folder" == "$ANDROID_ROOT"/* ]] || echo "warning: this dwx is not from this worktree;" \
-    "it must be of the same commit (--dwx to choose)" >&2
+  [[ "$folder" == "$ANDROID_ROOT"/* || "$folder" == "$ENGINE_ROOT"/* ]] \
+    || echo "warning: this dwx is not from this checkout;" \
+      "it must be of the same commit (--dwx to choose)" >&2
 }
 
 build_apk() {
@@ -88,14 +88,14 @@ package_apk() {
   tauri="$(find_tauri)"
   [[ -n "$tauri" ]] || fail "no Tauri CLI (try: $ANDROID_ENTRY doctor)"
   dwx="$(find_dwx)"
-  [[ -n "$dwx" ]] || fail "no host dwx: pass --dwx <path> (a dwx_cli of a host preset)"
+  [[ -n "$dwx" ]] || fail "no host dwx: pass --dwx <path> (the dwx_cli of build/linux-dwx)"
   library="$(game_library "$ANDROID_BUILD")"
   [[ -f "$library" ]] || fail "$library is missing: run '$ANDROID_ENTRY build' first"
   say "package (arm64, debug; NDK $(basename "$ndk"); dwx: $dwx)"
   warn_foreign_dwx "$dwx"
   stage_launcher_fonts
   DWE_ANDROID_NDK="$ndk" DWE_DWX="$dwx" \
-    bash "$ANDROID_ROOT/packages/tooling/stage_android_game.sh" "$ANDROID_BUILD" \
+    bash "$ANDROID_ROOT/tools/stage_game.sh" "$ANDROID_BUILD" \
     || fail "staging the engine failed (the APK was NOT touched)"
   apk="$(launcher_apk)"
   [[ -z "$apk" ]] || built_before="$(date -r "$apk" +%s)"

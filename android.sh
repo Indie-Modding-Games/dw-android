@@ -2,19 +2,19 @@
 set -euo pipefail
 unset MSYS_NO_PATHCONV
 
-android_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/android" && pwd)"
-# shellcheck source=android/doctor.sh
+android_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/tools" && pwd)"
+# shellcheck source=tools/doctor.sh
 source "$android_dir/doctor.sh"
-# shellcheck source=android/build.sh
+# shellcheck source=tools/build.sh
 source "$android_dir/build.sh"
-# shellcheck source=android/package.sh
+# shellcheck source=tools/package.sh
 source "$android_dir/package.sh"
-# shellcheck source=android/device.sh
+# shellcheck source=tools/device.sh
 source "$android_dir/device.sh"
 
 usage() {
   cat <<'USAGE'
-Usage: packages/tooling/android.sh [command] [options]
+Usage: ./android.sh [command] [options]
 
 Commands:
   doctor   check the tools (SDK, NDK, JDK, cmake, dwx, adb, cargo, Tauri CLI); builds nothing
@@ -31,7 +31,7 @@ Options:
   --dwx <path>   a dwx that runs on this machine (also DWE_DWX)
   -h, --help     this help
 
-Details: apps/docs/architecture/android.md
+Details: docs/en/android.md
 USAGE
 }
 

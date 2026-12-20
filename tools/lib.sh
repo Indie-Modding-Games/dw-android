@@ -2,19 +2,27 @@
 
 [[ -z "${ANDROID_ROOT:-}" ]] || return 0
 
-ANDROID_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+ANDROID_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 readonly ANDROID_ROOT
-readonly ANDROID_ENTRY="packages/tooling/android.sh"
+# The engine this builds: the submodule, or another checkout named by DWE_ENGINE_DIR.
+ENGINE_ROOT="$(cd "${DWE_ENGINE_DIR:-$ANDROID_ROOT/engine}" && pwd)"
+readonly ENGINE_ROOT
+readonly ANDROID_ENTRY="android.sh"
 readonly ANDROID_PACKAGE="org.indiemoddinggames.dwe"
 readonly ANDROID_ACTIVITY="$ANDROID_PACKAGE.MainActivity"
-readonly ANDROID_PRESET="android-arm64-release"
+# A developer's build: from Windows the NDK build with Windows host tools, elsewhere the CI's.
+if command -v cygpath >/dev/null 2>&1; then
+  readonly ANDROID_PRESET="${DWE_ANDROID_PRESET:-android-arm64-release}"
+else
+  readonly ANDROID_PRESET="${DWE_ANDROID_PRESET:-android-arm64-game}"
+fi
 readonly ANDROID_ABI="arm64-v8a"
 readonly ANDROID_RUST_TARGET="aarch64-linux-android"
 readonly ANDROID_BUILD="$ANDROID_ROOT/build/$ANDROID_PRESET"
 # The launcher lives in the dw-launcher repository, by default checked out beside this one.
 readonly ANDROID_LAUNCHER_DIR="${DWE_LAUNCHER_DIR:-$ANDROID_ROOT/../dw-launcher}/apps/launcher"
 readonly ANDROID_GRADLE_APP="$ANDROID_LAUNCHER_DIR/src-tauri/gen/android/app"
-# Where stage_android_game.sh stages the game: the Gradle project, or DWE_ANDROID_STAGE.
+# Where tools/stage_game.sh stages the game: the Gradle project, or DWE_ANDROID_STAGE.
 readonly ANDROID_MAIN_DIR="${DWE_ANDROID_STAGE:-$ANDROID_GRADLE_APP/src/main}"
 readonly ANDROID_APK_DIR="$ANDROID_GRADLE_APP/build/outputs/apk/universal/debug"
 readonly ANDROID_TAURI_NPM_BIN="$HOME/.dwe-tools/tauri-cli/node_modules/.bin"
@@ -55,7 +63,7 @@ phone_dwx() { echo "$1/apps/dwx/dwx"; }
 readonly EXTRACTOR_VERSION_HEADER="packages/engine/assets/src/AssetsExtractorVersion.hpp"
 
 extractor_version() {
-  sed -n 's/.*ExtractorVersion = \([0-9]*\);.*/\1/p' "$ANDROID_ROOT/$EXTRACTOR_VERSION_HEADER"
+  sed -n 's/.*ExtractorVersion = \([0-9]*\);.*/\1/p' "$ENGINE_ROOT/$EXTRACTOR_VERSION_HEADER"
 }
 
 # Copies the team's and the UI's pack folders (those with a pack.yaml) into <folder> and cooks them
@@ -64,11 +72,20 @@ cook_team_packs_into() {
   local folder="$1" dwx="$2" pack
   rm -rf "$folder"
   mkdir -p "$folder"
-  for pack in "$ANDROID_ROOT"/packages/content/packs/*/ \
-    "$ANDROID_ROOT"/packages/ui_classic/packs/*/; do
+  for pack in "$ENGINE_ROOT"/packages/content/packs/*/ \
+    "$ENGINE_ROOT"/packages/ui_classic/packs/*/; do
     [[ ! -f "$pack/pack.yaml" ]] || cp -r "${pack%/}" "$folder/"
   done
-  "$ANDROID_ROOT/packages/tooling/package/cook_team_packs.sh" "$folder" "$dwx"
+  "$ENGINE_ROOT/packages/tooling/package/cook_team_packs.sh" "$folder" "$dwx"
+}
+
+# Copies the game's Java (its activities and SDL's Java side) into <folder>/game and <folder>/sdl:
+# the Gradle project compiles them next to the launcher's code, and they must match the libraries.
+stage_java_into() {
+  local folder="$1"
+  rm -rf "$folder"
+  mkdir -p "$folder"
+  cp -r "$ANDROID_ROOT/java/game" "$ANDROID_ROOT/java/sdl" "$folder/"
 }
 
 find_sdk() {
@@ -132,8 +149,7 @@ find_dwx() {
     return
   fi
   for candidate in "$ANDROID_ROOT"/build/*/apps/dwx/dwx.exe "$ANDROID_ROOT"/build/*/apps/dwx/dwx \
-    "$ANDROID_ROOT"/../dw-engine/build/*/apps/dwx/dwx.exe \
-    "$ANDROID_ROOT"/../dw-engine/build/*/apps/dwx/dwx; do
+    "$ENGINE_ROOT"/build/*/apps/dwx/dwx.exe "$ENGINE_ROOT"/build/*/apps/dwx/dwx; do
     if [[ -f "$candidate" && -x "$candidate" && "$candidate" != */android-* ]]; then
       echo "$candidate"
       return

@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Stages the game into the Gradle project for one ABI: the engine's library and the phone's dwx of
-# an Android build (stripped), the extractor version and the team's packs, cooked here with a dwx
-# that runs on this machine (DWE_DWX) or already cooked (DWE_TEAM_PACKS, a folder of .pak files).
+# Stages the game into the launcher's Gradle project for one ABI: the engine's library and the
+# phone's dwx of an Android build (stripped), the extractor version, the team's packs, cooked here
+# with a dwx that runs on this machine (DWE_DWX) or already cooked (DWE_TEAM_PACKS, a folder of .pak
+# files), and the game's Java (game-java/), which must match the library.
 #
-# Usage: packages/tooling/stage_android_game.sh [<build folder> [<abi>]]
-# DWE_ANDROID_STAGE names another folder to stage into (jniLibs/ and assets/ there), as android.yml
-# does for the game bundle the dw-launcher repository builds its APKs around.
+# Usage: tools/stage_game.sh [<build folder> [<abi>]]
+# DWE_ANDROID_STAGE names another folder to stage into (jniLibs/, assets/ and game-java/ there), as
+# build.yml does for the game bundle the dw-launcher repository builds its APKs around.
 
-# shellcheck source=android/lib.sh
-source "$(dirname "${BASH_SOURCE[0]}")/android/lib.sh"
+# shellcheck source=lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 readonly TEAM_PACKS_DIR="$ANDROID_MAIN_DIR/assets/packs"
 
@@ -23,7 +24,7 @@ phone="$(phone_dwx "$build")"
 cooked="${DWE_TEAM_PACKS:-}"
 dwx="${DWE_DWX:-}"
 [[ -n "$cooked" || -x "$dwx" ]] || fail "DWE_DWX must name a dwx that runs on this machine" \
-  "(build the dwx_cli target of a host preset), or DWE_TEAM_PACKS a folder of cooked packs"
+  "(tools/configure.sh linux-dwx, then build its dwx_cli), or DWE_TEAM_PACKS a folder of cooked packs"
 sdk="$(find_sdk)"
 ndk="$(require_ndk "$sdk")"
 
@@ -51,3 +52,7 @@ else
 fi
 staged=("$TEAM_PACKS_DIR"/*)
 echo "packs: ${staged[*]##*/}"
+
+say "game java"
+stage_java_into "$ANDROID_MAIN_DIR/game-java"
+find "$ANDROID_MAIN_DIR/game-java" -name '*.java' | wc -l | xargs echo "java files:"

@@ -12,7 +12,7 @@ readonly DOCTOR_CHECKS=(
   "cmake|probe_cmake|required|"
   "ninja|probe_ninja|optional|not on PATH (cmake may bring its own)"
   "VCPKG_ROOT|probe_vcpkg|optional|not set (the preset may need it)"
-  "dwx (host)|probe_host_dwx|required|pass --dwx or build the dwx_cli target of a host preset"
+  "dwx (host)|probe_host_dwx|required|pass --dwx, or tools/configure.sh linux-dwx and build its dwx_cli"
   "adb|probe_adb|required|install the SDK's platform-tools"
   "cargo|probe_cargo|launcher|install rustup (https://rustup.rs)"
   "rust target|probe_rust_target|launcher|rustup target add $ANDROID_RUST_TARGET"

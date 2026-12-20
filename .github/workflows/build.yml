@@ -1,37 +1,41 @@
-name: Android
+name: Build
 
-# The game for Android (apps/docs/architecture/android.md): the game and dwx cross-compiled with the
-# NDK and the team's packs cooked by a dwx built for the runner, staged into one bundle,
-# dwe-android-game-<version>.tar.xz, which the dw-launcher repository builds its APKs around.
-# release.yml calls this workflow for its releases and its publish-android job signs the bundle and
-# adds it to the release; ci.yml calls it for a pull request that touches what the bundle is built
-# from, which saves no cache and must give a bundle with the game; by hand (Actions > Android > Run
-# workflow) it only builds it.
+# The game for Android (docs/en/android.md): the pinned engine's game and dwx cross-compiled with the
+# NDK and the team's packs cooked by a dwx built for the runner, staged with the game's Java into one
+# bundle, dwe-android-game-<version>.tar.xz, which the dw-launcher repository builds its APKs around.
+# ci.yml calls it for pull requests and main, and every Monday against the engine's main; release.yml
+# calls it to publish the bundle.
 on:
   workflow_call:
     inputs:
       version:
-        description: The release's version, in the bundle's name (empty, the commit)
+        description: The version in the bundle's name (empty, the commit)
         type: string
         default: ''
-  workflow_dispatch:
+      engine-ref:
+        description: An engine branch or commit to build instead of the pinned one (empty, the pinned one)
+        type: string
+        default: ''
+      save-caches:
+        description: Save the vcpkg and compiler caches
+        type: boolean
+        default: true
 
 permissions:
   contents: read
-  # The development image in GitHub's container registry.
+  # The engine's development image in GitHub's container registry.
   packages: read
-  # Deleting the older copies of this workflow's caches (one is kept per ABI) and making room for them.
+  # Deleting the older copies of this workflow's caches (one is kept per ABI).
   actions: write
 
 env:
   NDK_VERSION: 30.0.16248370
-  TAURI_CLI_VERSION: 2.12.6
 
 jobs:
   # One job per ABI for the game and the phone's dwx, and one (host) for the dwx that cooks the
   # team's packs.
-  build:
-    name: build (${{ matrix.abi }})
+  libs:
+    name: libs (${{ matrix.abi }})
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     strategy:
@@ -61,13 +65,24 @@ jobs:
         run: |
           echo "DWE_CACHE_DIR=$RUNNER_TEMP/vcpkg-cache" >> "$GITHUB_ENV"
           echo "DWE_CCACHE_DIR=$RUNNER_TEMP/ccache" >> "$GITHUB_ENV"
+          echo "DWE_JOB_START=$(date +%s)" >> "$GITHUB_ENV"
 
-      - name: Note the start
-        run: echo "DWE_JOB_START=$(date +%s)" >> "$GITHUB_ENV"
-
+      # The engine and its classic UI (the UI's packs are cooked with the team's).
       - uses: actions/checkout@v4
         with:
-          submodules: true
+          submodules: recursive
+
+      - name: Engine
+        uses: ./.github/actions/engine-ref
+        with:
+          ref: ${{ inputs.engine-ref }}
+
+      # What the vcpkg binary cache depends on: the manifests, ports, triplets, toolchains and image.
+      - name: Cache inputs
+        run: >-
+          echo "CACHE_INPUTS=${{ hashFiles('engine/vcpkg.json', 'vcpkg-dwx/vcpkg.json', 'engine/vendors/vcpkg-ports/**',
+          'triplets/**', 'cmake/**', 'engine/packages/tooling/triplets/**', 'engine/packages/tooling/cmake/toolchains/**',
+          'engine/.devcontainer/Dockerfile') }}" >> "$GITHUB_ENV"
 
       - name: NDK
         if: matrix.abi != 'host'
@@ -77,33 +92,18 @@ jobs:
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
           cat "$ANDROID_HOME/ndk/$NDK_VERSION/source.properties"
 
+      # The engine's image, pulled when this repository may read it, built from engine/.devcontainer
+      # otherwise.
       - name: Development image
-        run: packages/tooling/ci/image.sh dev
-
-      # The linux check's dependencies, saved on main by release.yml's pr-caches job: the same
-      # x64-linux-libcxx-release packages as the host's dwx and the game's host tools (Slang), so this
-      # workflow's own cache keeps only what they lack.
-      - name: Restore the linux check's vcpkg binary cache
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ runner.temp }}/vcpkg-cache
-          key: vcpkg-ci-linux-x86_64-${{ hashFiles('vcpkg.json', 'vendors/vcpkg-ports/**', 'packages/tooling/triplets/**', 'packages/tooling/cmake/toolchains/**', '.devcontainer/Dockerfile') }}
-          restore-keys: vcpkg-ci-linux-x86_64-
-
-      - name: List the packages that cache holds
-        run: |
-          mkdir -p "$RUNNER_TEMP/vcpkg-cache"
-          find "$RUNNER_TEMP/vcpkg-cache" -path "$RUNNER_TEMP/vcpkg-cache/downloads" -prune \
-            -o -name '*.zip' -type f -printf '%P\n' >"$RUNNER_TEMP/shared-packages.txt"
-          echo "$(wc -l <"$RUNNER_TEMP/shared-packages.txt") packages from the linux check's cache"
+        run: engine/packages/tooling/ci/image.sh dev
 
       - name: Restore the vcpkg binary cache
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/vcpkg-cache
-          key: vcpkg-android-${{ matrix.abi }}-${{ hashFiles('vcpkg.json', 'packages/tooling/android/vcpkg.json', 'vendors/vcpkg-ports/**', 'packages/tooling/triplets/**', 'packages/tooling/cmake/toolchains/**', '.devcontainer/Dockerfile') }}-${{ github.run_id }}
+          key: vcpkg-android-${{ matrix.abi }}-${{ env.CACHE_INPUTS }}-${{ github.run_id }}
           restore-keys: |
-            vcpkg-android-${{ matrix.abi }}-${{ hashFiles('vcpkg.json', 'packages/tooling/android/vcpkg.json', 'vendors/vcpkg-ports/**', 'packages/tooling/triplets/**', 'packages/tooling/cmake/toolchains/**', '.devcontainer/Dockerfile') }}-
+            vcpkg-android-${{ matrix.abi }}-${{ env.CACHE_INPUTS }}-
             vcpkg-android-${{ matrix.abi }}-
 
       - name: Restore the compiler cache
@@ -114,14 +114,16 @@ jobs:
           restore-keys: ccache-android-${{ matrix.abi }}-
 
       - name: Note what the caches held
-        run: touch "$RUNNER_TEMP/caches-restored"
+        run: |
+          mkdir -p "$DWE_CACHE_DIR" "$DWE_CCACHE_DIR"
+          touch "$RUNNER_TEMP/caches-restored"
 
       - name: Build
         id: build
-        run: packages/tooling/android/build_ci.sh "${{ matrix.preset }}" "$RUNNER_TEMP/out/${{ matrix.abi }}"
+        run: tools/build_ci.sh "${{ matrix.preset }}" "$RUNNER_TEMP/out/${{ matrix.abi }}"
 
-      # Only what this build compiled or hit is kept, as in release.yml's game job, so the saved copy
-      # does not grow with every commit.
+      # Only what this build compiled or hit is kept, so the saved copy does not grow with every
+      # commit.
       - name: Trim the compiler cache to what this job used
         if: steps.build.outcome == 'success'
         run: |
@@ -130,16 +132,14 @@ jobs:
             bash -c "ccache --evict-older-than $(($(date +%s) - DWE_JOB_START + 60))s; ccache --show-stats" \
             || true
 
-      # What the linux check's cache holds, what this build did not use and the big downloads go, so
-      # the copy saved fits in the repository's cache space.
+      # What this build did not use and the big downloads go, so the copy saved stays small.
       - name: Delete what the next run does not need from the vcpkg binary cache
-        if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+        if: ${{ !cancelled() && inputs.save-caches }}
         run: >-
-          packages/tooling/ci/prune_vcpkg_cache.sh --shared "$RUNNER_TEMP/shared-packages.txt"
-          "$RUNNER_TEMP/vcpkg-cache" ${{ steps.build.outcome == 'success' && format('build/{0}', matrix.preset) || '' }}
+          engine/packages/tooling/ci/prune_vcpkg_cache.sh "$RUNNER_TEMP/vcpkg-cache"
+          ${{ steps.build.outcome == 'success' && format('build/{0}', matrix.preset) || '' }}
 
-      # Only when a port was built: an unchanged copy is not saved again. The older copies go first,
-      # so the repository's cache space keeps one per ABI.
+      # Only when a port was built: an unchanged copy is not saved again.
       - name: What the build added to the caches
         id: added
         if: ${{ !cancelled() }}
@@ -150,16 +150,16 @@ jobs:
 
       # Saved even when the build fails, so the next run starts from the ports that were built.
       - name: Save the vcpkg binary cache
-        if: ${{ !cancelled() && steps.added.outputs.vcpkg == 'true' && github.event_name != 'pull_request' }}
+        if: ${{ !cancelled() && steps.added.outputs.vcpkg == 'true' && inputs.save-caches }}
         continue-on-error: true
         uses: ./.github/actions/save-cache
         with:
           prefix: vcpkg-android-${{ matrix.abi }}-
-          key: vcpkg-android-${{ matrix.abi }}-${{ hashFiles('vcpkg.json', 'packages/tooling/android/vcpkg.json', 'vendors/vcpkg-ports/**', 'packages/tooling/triplets/**', 'packages/tooling/cmake/toolchains/**', '.devcontainer/Dockerfile') }}-${{ github.run_id }}
+          key: vcpkg-android-${{ matrix.abi }}-${{ env.CACHE_INPUTS }}-${{ github.run_id }}
           path: ${{ runner.temp }}/vcpkg-cache
 
       - name: Save the compiler cache
-        if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+        if: ${{ !cancelled() && inputs.save-caches }}
         continue-on-error: true
         uses: ./.github/actions/save-cache
         with:
@@ -186,16 +186,22 @@ jobs:
           retention-days: 7
           overwrite: true
 
-  # jniLibs/<abi>/{libdwe-game.so,libdwx.so}, assets/EXTRACTOR_VERSION and assets/packs/*.pak, as
-  # packages/tooling/stage_android_game.sh stages them into the launcher's Gradle project.
+  # jniLibs/<abi>/{libdwe-game.so,libdwx.so}, assets/EXTRACTOR_VERSION, assets/packs/*.pak and
+  # game-java/{game,sdl}, as tools/stage_game.sh stages them into the launcher's Gradle project.
   bundle:
-    needs: build
+    needs: libs
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: true
+
+      - name: Engine
+        uses: ./.github/actions/engine-ref
+        with:
+          ref: ${{ inputs.engine-ref }}
+          recursive: false
 
       - name: Android SDK and NDK
         run: |
@@ -215,11 +221,12 @@ jobs:
         run: |
           packs="$RUNNER_TEMP/builds/android-host/packs"
           for abi in arm64-v8a x86_64; do
-            DWE_TEAM_PACKS="$packs" packages/tooling/stage_android_game.sh "$RUNNER_TEMP/builds/android-$abi" "$abi"
+            DWE_TEAM_PACKS="$packs" tools/stage_game.sh "$RUNNER_TEMP/builds/android-$abi" "$abi"
           done
           version="${VERSION:-${GITHUB_SHA:0:12}}"
           mkdir -p "$RUNNER_TEMP/bundle"
-          tar -C "$DWE_ANDROID_STAGE" -cJf "$RUNNER_TEMP/bundle/dwe-android-game-$version.tar.xz" jniLibs assets
+          tar -C "$DWE_ANDROID_STAGE" -cJf "$RUNNER_TEMP/bundle/dwe-android-game-$version.tar.xz" \
+            jniLibs assets game-java
           tar -tJf "$RUNNER_TEMP/bundle/dwe-android-game-$version.tar.xz"
           ls -l "$RUNNER_TEMP/bundle"
 
@@ -228,7 +235,8 @@ jobs:
           bundle=("$RUNNER_TEMP"/bundle/dwe-android-game-*.tar.xz)
           listing="$(tar -tJf "${bundle[0]}")"
           for file in jniLibs/arm64-v8a/libdwe-game.so jniLibs/arm64-v8a/libdwx.so jniLibs/x86_64/libdwe-game.so \
-            jniLibs/x86_64/libdwx.so assets/EXTRACTOR_VERSION assets/packs/game.pak; do
+            jniLibs/x86_64/libdwx.so assets/EXTRACTOR_VERSION assets/packs/game.pak \
+            game-java/game/org/indiemoddinggames/dwe/DweActivity.java game-java/sdl/SDLActivity.java; do
             grep -qxF "$file" <<<"$listing" || { echo "The bundle has no $file" >&2; exit 1; }
           done
 

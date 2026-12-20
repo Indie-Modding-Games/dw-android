@@ -1,0 +1,78 @@
+name: Release
+
+# Publishes the game bundle of the pinned engine, by hand (Actions > Release > Run workflow): the
+# engine submodule must sit on a dw-engine release tag, and this repository's release gets the same
+# tag and dwe-android-game-<version>.tar.xz with its SHA-256. dw-launcher's release takes the newest
+# bundle from here for its APKs. Order: dw-engine release, move the submodule to its tag here and
+# merge, run this, then dw-launcher's release.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  packages: read
+  actions: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      version: ${{ steps.tag.outputs.version }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      # The engine release whose tag is on the pinned commit.
+      - name: The engine's release
+        id: tag
+        run: |
+          commit="$(git -C engine rev-parse HEAD)"
+          tag="$(git ls-remote --tags https://github.com/Indie-Modding-Games/dw-engine.git \
+            | awk -v c="$commit" '$1 == c && $2 !~ /\^\{\}$/ { sub("refs/tags/", "", $2); print $2 }' \
+            | sort -V | tail -n1)"
+          [ -n "$tag" ] || {
+            echo "The engine submodule ($commit) is on no dw-engine tag: move it to a release's tag first" >&2
+            exit 1
+          }
+          if gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "$tag is already released here" >&2
+            exit 1
+          fi
+          echo "The bundle of dw-engine $tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: plan
+    uses: ./.github/workflows/build.yml
+    with:
+      version: ${{ needs.plan.outputs.version }}
+
+  publish:
+    needs: [plan, build]
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.plan.outputs.tag }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-game
+          path: dist
+
+      - name: Publish
+        run: |
+          cd dist
+          sha256sum dwe-android-game-*.tar.xz > SHA256SUMS
+          cat SHA256SUMS
+          gh release create "$TAG" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$TAG" \
+            --notes "The Android game bundle of dw-engine $TAG, for dw-launcher's APKs." \
+            dwe-android-game-*.tar.xz SHA256SUMS
