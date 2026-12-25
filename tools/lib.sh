@@ -142,6 +142,28 @@ strip_into() {
   fail "no llvm-strip in the NDK ($ndk)"
 }
 
+# The minimum Android of the app (dw-launcher's build.gradle.kts and the toolchain's API).
+readonly ANDROID_MIN_API=33
+
+# Compiles probe/dwe_probe.c, the program that runs the game's library outside its activity.
+compile_probe_into() {
+  local ndk="$1" abi="$2" target="$3" triple tool
+  case "$abi" in
+    arm64-v8a) triple=aarch64 ;;
+    x86_64) triple=x86_64 ;;
+    *) fail "no probe for the ABI $abi" ;;
+  esac
+  for tool in "$ndk"/toolchains/llvm/prebuilt/*/bin/clang "$ndk"/toolchains/llvm/prebuilt/*/bin/clang.exe; do
+    [[ -f "$tool" ]] || continue
+    mkdir -p "$(dirname "$target")"
+    "$tool" "--target=$triple-linux-android$ANDROID_MIN_API" -std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror \
+      -O2 -fPIE -pie -s -Wl,-z,max-page-size=16384 -o "$target" "$ANDROID_ROOT/probe/dwe_probe.c" -ldl \
+      || fail "the probe did not compile for $abi"
+    return
+  done
+  fail "no clang in the NDK ($ndk)"
+}
+
 find_dwx() {
   local candidate
   if [[ -n "${DWE_DWX:-}" ]]; then

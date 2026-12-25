@@ -37,8 +37,10 @@ jobs:
 
       - name: Scripts
         run: |
-          shellcheck -x android.sh tools/*.sh
-          bash -n android.sh tools/*.sh
+          shellcheck -x android.sh tools/*.sh tools/emulator/*.sh
+          for script in android.sh tools/*.sh tools/emulator/*.sh; do bash -n "$script"; done
+          node --check tools/emulator/launcher_tour.mjs
+          python3 -m py_compile tools/emulator/contact_sheet.py
 
       - name: The copies of the engine's pins
         run: tools/check_pins.sh

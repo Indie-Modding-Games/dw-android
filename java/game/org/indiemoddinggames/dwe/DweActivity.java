@@ -19,7 +19,7 @@ public class DweActivity extends SDLActivity {
     private static final String GAME_LIBRARY = "dwe-game";
     private static final String MAIN_FUNCTION = "main";
 
-    private final HingeSensor hinge = new HingeSensor();
+    private final HingeSensor hinge = new HingeSensor(this::applyOrientation);
     private final ShakeDetector shake = new ShakeDetector();
     private GameLock lock;
     private SensorManager sensors;
@@ -35,7 +35,7 @@ public class DweActivity extends SDLActivity {
         }
         super.onCreate(savedInstanceState);
         setVolumeControlStream(AudioManager.STREAM_MUSIC);
-        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR);
+        applyOrientation();
     }
 
     @Override
@@ -76,13 +76,17 @@ public class DweActivity extends SDLActivity {
 
     @Override
     public void setRequestedOrientation(int requested) {
-        super.setRequestedOrientation(OrientationPolicy.orientationFor(this));
+        super.setRequestedOrientation(OrientationPolicy.orientationFor(this, hinge.halfOpen()));
     }
 
     @Override
     public void onConfigurationChanged(Configuration config) {
         super.onConfigurationChanged(config);
-        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR);
+        applyOrientation();
+    }
+
+    private void applyOrientation() {
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
     }
 
     @Override

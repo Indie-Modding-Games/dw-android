@@ -163,11 +163,12 @@ every call says there is no activity:
 - **Process end.** When the activity finishes, its process is killed: a cached process would start the next game with
   the engine's statics of this one.
 - **Volume.** The volume keys move the media volume, not the ringer's.
-- **Orientation.** A phone, or a foldable's cover screen, plays sideways only (either way, never upright); a tablet or
-  an unfolded foldable turns freely. The rule reads the whole display (shortest side under 600 dp is small), not the
-  window: a letterboxed window on a foldable's inner screen would otherwise lock itself to landscape. SDL asks for its
-  own orientations on every surface change, so the rule replaces whatever it asks for, and a configuration change
-  (folding or unfolding) applies it again.
+- **Orientation.** The game plays sideways only (either way, never upright), on phones, tablets and an unfolded
+  foldable. One posture turns: a foldable's nearly square inner screen (sides within 1.25 of each other) while it is
+  half open (hinge from 30° to 147.5°), because the DS format needs it. The rule reads the whole display, not the
+  window. SDL asks for its own orientations on every surface change, so the rule replaces whatever it asks for; a
+  configuration change or entering and leaving that posture applies it again. Android 17 ignores a fixed orientation on
+  screens of 600 dp and up except for games: the launcher's manifest says it is one.
 - **Hinge.** The fold angle lets the game tell the DS posture (half open, game above, panel below). It is an
   on-change sensor: after a pause the previous angle stays until the hinge moves.
 - **Shake.** Shaking charges the battle finisher (the L1/R1 mashing). A low-pass filter removes gravity from the
@@ -233,6 +234,7 @@ older copies are deleted, so one per job is kept; pull requests save none):
 |---|---|
 | `jniLibs/<abi>/libdwe-game.so` | The game, stripped (`arm64-v8a`, `x86_64`) |
 | `jniLibs/<abi>/libdwx.so` | The phone's `dwx`, stripped |
+| `jniLibs/<abi>/libdwe-probe.so` | The probe that runs the engine's own GPU check |
 | `assets/EXTRACTOR_VERSION` | The extractor version of that engine |
 | `assets/packs/*.pak` | The team's packs and the classic UI, cooked |
 | `game-java/game/`, `game-java/sdl/` | The game's activities and SDL's Java, which must match the libraries |
@@ -260,6 +262,33 @@ The APK's signing key stays in dw-engine, whose release signs the APKs dw-launch
 |---|---|
 | `tools/check_java.sh` | `java/` compiles against the SDK's `android.jar` (JDK 17) |
 | `tools/check_pins.sh` | `vcpkg-dwx/vcpkg.json` has the engine's vcpkg baseline |
+
+### Emulated phones and tablets
+
+> Written and checked offline only: it has not run yet, neither in GitHub Actions nor on a computer.
+
+`.github/workflows/emulators.yml` tries the newest released x86_64 APK (or the one of a release you name) by hand,
+every day when there is an APK it has not tried, and when its own scripts change on `main`. It tests a published APK, so
+a change of the game shows here once a release carries it.
+
+| Case | What it checks |
+|---|---|
+| Android 13, 14, 15 and 16, each with a small phone, a big one, a tablet and a foldable | Install, every screen of the launcher (a shot, and what overflows or is under 44 px), the engine's own GPU check, and the engine started with its test scene and interface demo, also after going home and back |
+| Android 14 with SwiftShader | A GPU without 64-bit integers in shaders: a launcher that carries the probe has to refuse it as the engine does |
+| Android 16 with 16 KB memory pages | The libraries load there |
+| Android 12 | The install is refused |
+
+The screens are set on one virtual device with `wm size` and `wm density` (`tools/emulator/profiles.sh`), and the GPU is
+Mesa's lavapipe, which runs on the processor. So a green run says nothing about the drivers of real phones (Adreno,
+Mali, PowerVR) nor about speed. No content of the original game is used: what comes after choosing the disc is not
+tried. The `contact-sheet` artifact joins the shots of every case.
+
+`tools/emulator/local.sh <APK>` plays the same screens on a Linux PC, one emulator at a time, and ends with the same
+sheets. It needs `/dev/kvm` (virtualization on in the BIOS) and downloads nothing unless you pass `--install`: without it,
+it lists what is missing (the emulator and one system image of about 1.5 GB per Android version).
+
+`probe/dwe_probe.c` is a small program that loads `libdwe-game.so` and calls its `main`, so the engine can answer
+`--check-system` without its activity. The bundle carries it as `libdwe-probe.so`.
 
 ### The developer build (`android.sh`)
 
@@ -301,8 +330,9 @@ default; `--help` lists the options). Its parts live in `tools/`, one file per j
 `dwx` is C++26 built with Clang and libc++ 22 on PC ([ADR 0002](https://indie-modding-games.github.io/dw-engine/adr/0002-cpp26)). The NDK ships its own Clang
 and libc++ from one LLVM revision; **NDK r30** (`30.0.16248370`, LLVM `clang-r574158c`, the LLVM 22 development
 branch) is the one used, with `c++_static` (libc++ linked into `libdwx.so`, as libc++ is linked statically on Linux and
-macOS), Android 13 (API 33) as the minimum of the app (the game's) and 16 KB aligned pages. When it lags behind what the code uses, in this
-order: a small shim in `core`, as the engine has for floating-point `std::from_chars` on older Apple libc++
+macOS), Android 13 (API 33) as the minimum of the app (the game's) and 16 KB aligned pages
+(`tools/check_pages.sh` stops the staging if a library is not). When it lags behind what the code uses,
+in this order: a small shim in `core`, as the engine has for floating-point `std::from_chars` on older Apple libc++
 (`engine/packages/engine/core`); a newer NDK; or our own Clang and libc++ built for Android against the NDK's sysroot, as
 `engine/packages/tooling/package/macos_cross_libs.sh` does for Intel Macs.
 
