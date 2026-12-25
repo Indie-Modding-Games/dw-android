@@ -53,7 +53,7 @@ wrong() {
 shot() { adbs exec-out screencap -p >"$out/$1.png" || true; }
 alive() { [[ -n "$(adbs shell pidof "$1" | tr -d '\r')" ]]; }
 
-# shellcheck disable=SC2329
+# shellcheck disable=SC2317,SC2329
 write_result() {
   local key
   for key in "${!result[@]}"; do printf '%s\t%s\n' "$key" "${result[$key]}"; done \
@@ -62,7 +62,7 @@ rows = (line.rstrip("\n").split("\t", 1) for line in sys.stdin)
 json.dump(dict(sorted(rows)), open(sys.argv[1], "w"), indent=2)' "$out/result.json"
 }
 
-# shellcheck disable=SC2329
+# shellcheck disable=SC2317,SC2329
 finish() {
   adbs logcat -d >"$out/logcat.txt" 2>/dev/null || true
   write_result
