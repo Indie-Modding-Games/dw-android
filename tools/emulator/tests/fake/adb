@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# A device for tests/run_case_test.sh. SCENE says how it behaves; its state is files in STATE.
+[[ "$1" == -s ]] && shift 2
+hang() { exec "$REAL_SLEEP" 600; }
+has() { [[ -e "$STATE/$1" ]]; }
+
+if has dead; then
+  [[ "$SCENE" != hangs ]] || hang
+  echo "adb: device offline" >&2
+  exit 1
+fi
+case "$*" in
+  root)
+    # The restart cuts the first answer, as in Android 16's image with 16 KB pages.
+    if [[ "$SCENE" == never-root ]]; then echo "adb: unable to connect for root: closed" >&2; exit 1; fi
+    has asked || { touch "$STATE/asked"; echo "adb: unable to connect for root: closed" >&2; exit 1; }
+    touch "$STATE/root"
+    echo "adbd is already running as root"
+    ;;
+  "shell id -u") if has root; then echo 0; else echo 2000; fi ;;
+  "shell echo here") echo here ;;
+  "shell getprop ro.build.version.sdk") echo "$API" ;;
+  "shell pm list features") printf 'feature:android.hardware.wifi\nfeature:android.hardware.vulkan.version=%s\n' "$VULKAN" ;;
+  "shell pm path"*) echo "package:/data/app/x/base.apk" ;;
+  "shell test -f"*) exit 1 ;;
+  *--check-system*) printf 'dwe-check-system 1\nresult=%s\n' "$ENGINE" ;;
+  logcat) echo "log starts"; exec tail -n 0 -f "$STATE/log" ;;
+  "exec-out screencap -p") echo png ;;
+  install*) echo Success ;;
+  *"am start -W"*DweActivity*)
+    touch "$STATE/game"
+    case "$SCENE:$*" in
+      dies:* | hangs:*) touch "$STATE/dead" ;;
+      no-demo:*--ui-demo*)
+        rm "$STATE/game"
+        echo "12-26 04:43:15.071  4917  4937 E dwe     : ui demo: no document" >>"$STATE/log"
+        "$REAL_SLEEP" 1
+        ;;
+    esac
+    ;;
+  "shell pidof "*:game) if has game; then echo 42; else exit 1; fi ;;
+  "shell pidof "*) echo 41 ;;
+esac

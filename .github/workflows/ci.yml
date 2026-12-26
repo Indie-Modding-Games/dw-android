@@ -37,8 +37,9 @@ jobs:
 
       - name: Scripts
         run: |
-          shellcheck -x android.sh tools/*.sh tools/emulator/*.sh
+          shellcheck -x android.sh tools/*.sh tools/emulator/*.sh tools/emulator/tests/*.sh tools/emulator/tests/fake/*
           for script in android.sh tools/*.sh tools/emulator/*.sh; do bash -n "$script"; done
+          tools/emulator/tests/run_case_test.sh
           node --check tools/emulator/launcher_tour.mjs
           python3 -m py_compile tools/emulator/contact_sheet.py
 

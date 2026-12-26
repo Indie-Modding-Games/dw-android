@@ -88,7 +88,7 @@ for version in $versions; do
   running="$out/android-$version"
   serial="$("$here/avd.sh" start "$(api_of "$version")" 4k "$gpu" "$running" "$port" | tail -n 1)"
   for screen in $screens; do
-    "$here/run_case.sh" "$serial" "$screen" "$apk" "$out/shots/android-$version-$screen" "${probe[@]}" \
+    EMULATOR_GPU="$gpu" EMULATOR_LOG="$running/emulator.log" "$here/run_case.sh" "$serial" "$screen" "$apk" "$out/shots/android-$version-$screen" "${probe[@]}" \
       || failed+=("android-$version-$screen")
   done
   stop_running

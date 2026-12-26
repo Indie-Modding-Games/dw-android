@@ -265,18 +265,29 @@ The APK's signing key stays in dw-engine, whose release signs the APKs dw-launch
 
 ### Emulated phones and tablets
 
-> Written and checked offline only: it has not run yet, neither in GitHub Actions nor on a computer.
-
 `.github/workflows/emulators.yml` tries the newest released x86_64 APK (or the one of a release you name) by hand,
 every day when there is an APK it has not tried, and when its own scripts change on `main`. It tests a published APK, so
 a change of the game shows here once a release carries it.
 
 | Case | What it checks |
 |---|---|
-| Android 13, 14, 15 and 16, each with a small phone, a big one, a tablet and a foldable | Install, every screen of the launcher (a shot, and what overflows or is under 44 px), the engine's own GPU check, and the engine started with its test scene and interface demo, also after going home and back |
+| Android 14, 15 and 16, each with a small phone, a big one, a tablet and a foldable | Install, every screen of the launcher (a shot, and what overflows or is under 44 px), the engine's own GPU check, and the engine started with its test scene and interface demo, also after going home and back |
+| Android 13, on the same four screens | The same up to the GPU check, and that the launcher refuses the game: Google's image declares Vulkan 1.1 there and the game takes 1.2 at least. **The game is not tried on Android 13** |
 | Android 14 with SwiftShader | A GPU without 64-bit integers in shaders: a launcher that carries the probe has to refuse it as the engine does |
 | Android 16 with 16 KB memory pages | The libraries load there |
 | Android 12 | The install is refused |
+
+`expected_game` (`tools/emulator/profiles.sh`) says how the game has to end in each case, so a launcher or an engine that
+refuses a device it should take is a failure, not a skip. On Android 13 the emulator itself aborts a second after the
+game starts (`Unhandled Vulkan structure type` in `emulator.log`); the same APK runs on the same emulator with the newer
+images, so the image's older Vulkan driver is the likely cause. One case starts the game there anyway, after its results, to keep the log (`refused-game`).
+
+The interface demo needs a `base` pack because the APK's packs depend on it. The player's comes from the disc, so an empty
+one takes its place (`tools/emulator/demo_content`): the demo draws the HUD of the modern skin over a test map.
+
+Every `adb` call has a limit (`tools/emulator/adb.sh`) and `logcat.txt` is written while the device runs, so one that dies
+fails in a few minutes with its log and the emulator's last fatal line in `result.json`. `tools/emulator/tests/run_case_test.sh`
+checks all this against a fake `adb`.
 
 The screens are set on one virtual device with `wm size` and `wm density` (`tools/emulator/profiles.sh`), and the GPU is
 Mesa's lavapipe, which runs on the processor. So a green run says nothing about the drivers of real phones (Adreno,

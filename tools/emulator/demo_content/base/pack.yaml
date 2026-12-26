@@ -1,0 +1,5 @@
+id: base
+version: 0.1.0
+layer: base
+name: "Base"
+description: "Empty stand-in for the pack read from the player's disc: it only lets the other packs mount"
