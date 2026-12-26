@@ -272,18 +272,31 @@ La clave de firma del APK sigue en dw-engine, cuya release firma los APK que com
 
 ### Teléfonos y tabletas emulados
 
-> Escrito y comprobado solo sin conexión: todavía no se ha ejecutado, ni en GitHub Actions ni en un equipo.
-
 `.github/workflows/emulators.yml` prueba el APK x86_64 publicado más reciente (o el de la release que se indique) a mano,
 cada día si hay un APK que no haya probado, y cuando cambian sus propios scripts en `main`. Prueba un APK ya publicado,
 así que un cambio del juego se ve aquí cuando una release lo lleva.
 
 | Caso | Qué comprueba |
 |---|---|
-| Android 13, 14, 15 y 16, cada uno con un teléfono pequeño, uno grande, una tableta y un plegable | La instalación, cada pantalla del launcher (una captura, y lo que se desborda o mide menos de 44 px), la comprobación de GPU del propio motor, y el motor arrancado con su escena de prueba y la demo de la interfaz, también tras salir al inicio y volver |
+| Android 14, 15 y 16, cada uno con un teléfono pequeño, uno grande, una tableta y un plegable | La instalación, cada pantalla del launcher (una captura, y lo que se desborda o mide menos de 44 px), la comprobación de GPU del propio motor, y el motor arrancado con su escena de prueba y la demo de la interfaz, también tras salir al inicio y volver |
+| Android 13, en las mismas cuatro pantallas | Lo mismo hasta la comprobación de GPU, y que el launcher rechaza el juego: la imagen de Google declara ahí Vulkan 1.1 y el juego pide como mínimo 1.2. **El juego no se prueba en Android 13** |
 | Android 14 con SwiftShader | Una GPU sin enteros de 64 bits en los shaders: un launcher que lleve la sonda debe rechazarla igual que el motor |
 | Android 16 con páginas de memoria de 16 KB | Que las bibliotecas cargan ahí |
 | Android 12 | Que la instalación se rechaza |
+
+`expected_game` (`tools/emulator/profiles.sh`) dice cómo debe acabar el juego en cada caso, así que un launcher o un motor
+que rechace un dispositivo que debería aceptar es un fallo, no un caso saltado. En Android 13 es el propio emulador el que
+aborta un segundo después de arrancar el juego (`Unhandled Vulkan structure type` en `emulator.log`); el mismo APK funciona
+en el mismo emulador con las imágenes más nuevas, así que la causa probable es el driver de Vulkan, más viejo, de esa
+imagen. Un caso arranca allí el juego de todos modos, después de sus resultados,
+para guardar el registro (`refused-game`).
+
+La demo de la interfaz necesita un paquete `base` porque los del APK dependen de él. El del jugador sale del disco, así que
+uno vacío ocupa su lugar (`tools/emulator/demo_content`): la demo dibuja el HUD del aspecto moderno sobre un mapa de prueba.
+
+Cada llamada a `adb` tiene un límite (`tools/emulator/adb.sh`) y `logcat.txt` se escribe mientras el dispositivo funciona,
+así que uno que muera falla en pocos minutos con su registro y la última línea fatal del emulador en `result.json`.
+`tools/emulator/tests/run_case_test.sh` comprueba todo esto con un `adb` falso.
 
 Las pantallas se ponen en un mismo dispositivo virtual con `wm size` y `wm density` (`tools/emulator/profiles.sh`), y la
 GPU es lavapipe de Mesa, que corre en el procesador. Por eso un resultado en verde no dice nada de los drivers de los

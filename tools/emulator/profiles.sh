@@ -26,3 +26,16 @@ system_image() {
     echo "system-images;android-$api;google_apis;x86_64"
   fi
 }
+
+# How the game has to end in a case, so that a wrong refusal is not taken for a good one:
+#   plays             the launcher offers it and it runs
+#   launcher-refuses  Android 13's image declares Vulkan 1.1; the game takes 1.2 at least
+#   engine-refuses    SwiftShader has no 64-bit integers in shaders
+expected_game() {
+  local api="$1" gpu="$2"
+  case "$gpu:$api" in
+    swiftshader*) echo engine-refuses ;;
+    *:33) echo launcher-refuses ;;
+    *) echo plays ;;
+  esac
+}

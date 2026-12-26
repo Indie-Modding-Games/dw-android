@@ -2,8 +2,10 @@ name: Emulators
 
 # The released APK on emulated phones and tablets (docs/en/android.md): the launcher's screens, the
 # engine's own GPU check, and the engine started with its test scene and interface demo. No content of
-# the original game is used. It tests an APK that is already published, so a change of the game shows
-# here once a release carries it, not in its pull request.
+# the original game is used. Android 13's image declares Vulkan 1.1: there the launcher has to refuse
+# the game, and one case starts it anyway to leave the log of how the emulator ends. It tests an APK
+# that is already published, so a change of the game shows here once a release carries it, not in its
+# pull request.
 on:
   workflow_dispatch:
     inputs:
@@ -135,9 +137,14 @@ jobs:
 
       - name: Try the launcher and the game
         if: matrix.profile != 'refused'
+        # Under the job's limit, so that a case that hangs still leaves its log and its result.
+        timeout-minutes: 9
         env:
           PROFILE: ${{ matrix.profile }}
+          EMULATOR_GPU: ${{ matrix.gpu }}
+          TRY_REFUSED: ${{ matrix.android == 13 && matrix.profile == 'big' }}
         run: |
+          export EMULATOR_LOG="$RUNNER_TEMP/emulator/emulator.log"
           tools/emulator/build_probe.sh "$RUNNER_TEMP/probe"
           tools/emulator/run_case.sh "$SERIAL" "$PROFILE" "$RUNNER_TEMP/dwe.apk" "shots/$CASE" "$RUNNER_TEMP/probe/libdwe-probe.so"
 

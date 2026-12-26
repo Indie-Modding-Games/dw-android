@@ -1,15 +1,17 @@
 // Walks the launcher's screens on a device through its WebView's debugging port and takes the
 // device's own screenshot of each, bars included.
 //
-// Usage: node launcher_tour.mjs <serial> <package> <out folder> <prefix>
+// Usage: node launcher_tour.mjs <serial> <package> <out folder> <prefix> [<earlier prefix>]
 // Writes <prefix>-<screen>.png and tour.json (per screen: what overflows and buttons under 44 px).
+// <earlier prefix> is a tour made before a change that recreates the launcher's activity: this one
+// waits for a page newer than that tour's and starts again if Android replaces it once more.
 import { execFileSync } from "node:child_process";
 import { readFileSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-const [serial, packageName, out, prefix] = process.argv.slice(2);
+const [serial, packageName, out, prefix, earlier] = process.argv.slice(2);
 if (!prefix) {
-  console.error("usage: launcher_tour.mjs <serial> <package> <out folder> <prefix>");
+  console.error("usage: launcher_tour.mjs <serial> <package> <out folder> <prefix> [<earlier prefix>]");
   process.exit(2);
 }
 
@@ -17,14 +19,17 @@ const START_MS = 60_000;
 const POLL_MS = 500;
 const SETTLE_MS = 1_200;
 const CALL_MS = 30_000;
+const LOOK_MS = 5_000;
+const ADB_MS = 30_000;
+const REPLACED_PAGES = 3;
 const SHOT_BYTES = 64 * 1024 * 1024;
 const MIN_TARGET = 44;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const adb = (...args) => execFileSync("adb", ["-s", serial, ...args], { encoding: "utf8" }).trim();
+const adb = (...args) => execFileSync("adb", ["-s", serial, ...args], { encoding: "utf8", timeout: ADB_MS }).trim();
 
 function shoot(name) {
-  const png = execFileSync("adb", ["-s", serial, "exec-out", "screencap", "-p"], { maxBuffer: SHOT_BYTES });
+  const png = execFileSync("adb", ["-s", serial, "exec-out", "screencap", "-p"], { maxBuffer: SHOT_BYTES, timeout: ADB_MS });
   writeFileSync(join(out, `${prefix}-${name}.png`), png);
 }
 
@@ -43,35 +48,44 @@ async function until(what, check) {
   throw new Error(`timed out waiting for ${what} ${last}`);
 }
 
-// Android opens the port by itself on the emulator's userdebug images, whatever the app says.
-async function webView() {
-  const pid = adb("shell", "pidof", packageName).split(" ")[0];
-  const port = adb("forward", "tcp:0", `localabstract:webview_devtools_remote_${pid}`);
-  const pages = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
-  const page = pages.find((each) => each.type === "page");
-  return page && { port, url: page.webSocketDebuggerUrl };
-}
+class PageGone extends Error {}
 
 async function connect(url) {
   const socket = new WebSocket(url);
-  await new Promise((resolve, reject) => {
-    socket.onopen = resolve;
-    socket.onerror = () => reject(new Error("the WebView refused the connection"));
-  });
   const pending = new Map();
   let next = 0;
+  let gone = false;
+  const lose = () => {
+    gone = true;
+    for (const { reject } of pending.values()) reject(new PageGone("the page went away"));
+    pending.clear();
+  };
+  await new Promise((resolve, reject) => {
+    const fail = () => {
+      reject(new PageGone("the WebView refused the connection"));
+      socket.close();
+    };
+    socket.onopen = resolve;
+    socket.onerror = fail;
+    socket.onclose = fail;
+    setTimeout(() => socket.readyState === WebSocket.CONNECTING && fail(), LOOK_MS).unref();
+  });
+  socket.onclose = lose;
+  socket.onerror = lose;
   socket.onmessage = ({ data }) => {
     const { id, result, error } = JSON.parse(data);
     const call = pending.get(id);
     pending.delete(id);
-    if (error) call?.reject(new Error(error.message));
+    // The protocol's own errors are about the page being replaced; the script's come in the result.
+    if (error) call?.reject(new PageGone(error.message));
     else call?.resolve(result);
   };
-  const run = async (expression) => {
+  const run = async (expression, limit = CALL_MS) => {
+    if (gone) throw new PageGone("the page went away");
     const answer = new Promise((resolve, reject) => {
       const id = ++next;
       pending.set(id, { resolve, reject });
-      setTimeout(() => reject(new Error("the page did not answer")), CALL_MS).unref();
+      setTimeout(() => reject(new PageGone("the page did not answer")), limit).unref();
       socket.send(JSON.stringify({ id, method: "Runtime.evaluate", params: { expression, returnByValue: true, awaitPromise: true } }));
     });
     const { result, exceptionDetails } = await answer;
@@ -79,6 +93,45 @@ async function connect(url) {
     return result.value;
   };
   return { run, close: () => socket.close() };
+}
+
+// Android opens the port by itself on the emulator's userdebug images, whatever the app says.
+let forwarded = null;
+function devtools() {
+  const pid = adb("shell", "pidof", packageName).split(" ")[0];
+  if (forwarded?.pid !== pid) {
+    forwarded = { pid, port: adb("forward", "tcp:0", `localabstract:webview_devtools_remote_${pid}`) };
+  }
+  return forwarded.port;
+}
+
+const LOOK = `({ born: performance.timeOrigin, ready: Boolean(document.getElementById("homeTitle")?.textContent) })`;
+
+// A recreated activity can leave its old page listed, so every page is asked and the newest wins.
+let seen = [];
+async function newestPage(after) {
+  const port = devtools();
+  const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(LOOK_MS) })).json();
+  seen = [];
+  let best = null;
+  for (const { type, id, url, webSocketDebuggerUrl } of targets) {
+    if (type !== "page") continue;
+    let page;
+    try {
+      page = await connect(webSocketDebuggerUrl);
+      const look = await page.run(LOOK, LOOK_MS);
+      seen.push({ id, url, ...look });
+      if (look.ready && look.born > after && look.born > (best?.born ?? 0)) {
+        best?.page.close();
+        best = { page, born: look.born };
+        continue;
+      }
+    } catch (error) {
+      seen.push({ id, url, error: error.message });
+    }
+    page?.close();
+  }
+  return best;
 }
 
 const NAV = `[...document.querySelectorAll("#rail button")].filter((b) => b.offsetParent !== null)`;
@@ -95,36 +148,52 @@ const MEASURE = `(() => {
 })()`;
 const CLOSE = `document.querySelectorAll("dialog[open]").forEach((dialog) => dialog.close())`;
 
-const report = { screens: {}, system: null };
-let page;
-let port;
-try {
-  const view = await until("the launcher's WebView", webView);
-  port = view.port;
-  page = await connect(view.url);
-  await until("the launcher's page", () => page.run(`Boolean(document.getElementById("homeTitle")?.textContent)`));
-  await sleep(SETTLE_MS);
-  report.system = await page.run(`window.__TAURI__.core.invoke("check_system", { again: true })`);
-  shoot("home");
-  report.screens.home = await page.run(MEASURE);
-  const buttons = await page.run(`${NAV}.length`);
-  for (let index = 0; index < buttons; ++index) {
-    const name = await page.run(`(() => { const b = ${NAV}[${index}]; if (!b) return ""; b.click(); return b.dataset.view || b.id || "item${index}"; })()`);
-    if (!name || name === "home") continue;
+async function tour(after) {
+  const { page, born } = await until("the launcher's page", () => newestPage(after));
+  const report = { born, system: null, screens: {} };
+  try {
     await sleep(SETTLE_MS);
-    shoot(name);
-    report.screens[name] = await page.run(MEASURE);
-    await page.run(CLOSE);
+    report.system = await page.run(`window.__TAURI__.core.invoke("check_system", { again: true })`);
+    shoot("home");
+    report.screens.home = await page.run(MEASURE);
+    const buttons = await page.run(`${NAV}.length`);
+    for (let index = 0; index < buttons; ++index) {
+      const name = await page.run(`(() => { const b = ${NAV}[${index}]; if (!b) return ""; b.click(); return b.dataset.view || b.id || "item${index}"; })()`);
+      if (!name || name === "home") continue;
+      await sleep(SETTLE_MS);
+      shoot(name);
+      report.screens[name] = await page.run(MEASURE);
+      await page.run(CLOSE);
+    }
+  } finally {
+    page.close();
   }
-} catch (error) {
-  report.error = error.message;
-} finally {
-  page?.close();
-  if (port) adb("forward", "--remove", `tcp:${port}`);
+  const newer = await newestPage(born);
+  newer?.page.close();
+  if (newer) throw new PageGone("a newer page took its place");
+  return report;
 }
 
 const file = join(out, "tour.json");
 const all = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
+const after = earlier ? (all[earlier]?.born ?? 0) : 0;
+let report;
+for (let replaced = 0; !report; ++replaced) {
+  try {
+    report = { ...(await tour(after)), replaced };
+  } catch (error) {
+    if (earlier && error instanceof PageGone && replaced < REPLACED_PAGES) continue;
+    report = { error: error.message, replaced, pages: seen };
+  }
+}
+if (forwarded) {
+  try {
+    adb("forward", "--remove", `tcp:${forwarded.port}`);
+  } catch (error) {
+    console.warn(`launcher_tour: ${error.message}`);
+  }
+}
+
 all[prefix] = report;
 writeFileSync(file, `${JSON.stringify(all, null, 2)}\n`);
 if (report.error) {

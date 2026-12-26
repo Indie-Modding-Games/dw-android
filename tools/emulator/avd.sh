@@ -11,8 +11,11 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$here/../lib.sh"
 # shellcheck source=profiles.sh
 source "$here/profiles.sh"
+# shellcheck source=adb.sh
+source "$here/adb.sh"
 
 readonly BOOT_SECONDS=420
+readonly BOOT_CALL_SECONDS=10
 readonly EMULATOR_MEMORY_MB=4096
 readonly EMULATOR_CORES=4
 
@@ -59,7 +62,7 @@ start_emulator() {
   echo "$!" >"$out/emulator.pid"
   say "waiting for $serial" >&2
   local end=$((SECONDS + BOOT_SECONDS))
-  until [[ "$(adb -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; do
+  until [[ "$(adb_for "$BOOT_CALL_SECONDS" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; do
     kill -0 "$(<"$out/emulator.pid")" 2>/dev/null \
       || { tail -n 30 "$out/emulator.log" >&2; fail "the emulator ended"; }
     ((SECONDS < end)) || { tail -n 30 "$out/emulator.log" >&2; fail "Android did not start in $BOOT_SECONDS s"; }
