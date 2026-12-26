@@ -298,8 +298,10 @@ Cada llamada a `adb` tiene un límite (`tools/emulator/adb.sh`) y `logcat.txt` s
 así que uno que muera falla en pocos minutos con su registro y la última línea fatal del emulador en `result.json`.
 `tools/emulator/tests/run_case_test.sh` comprueba todo esto con un `adb` falso.
 
-Las pantallas se ponen en un mismo dispositivo virtual con `wm size` y `wm density` (`tools/emulator/profiles.sh`), y la
-GPU es lavapipe de Mesa, que corre en el procesador. Por eso un resultado en verde no dice nada de los drivers de los
+Las pantallas se ponen en un mismo dispositivo virtual con `wm size` y `wm density` (`tools/emulator/profiles.sh`).
+Android acepta hasta tres veces la pantalla propia del dispositivo, aquí 720x1280 (`tools/emulator/avd.sh`), y un caso cuya
+pantalla quede más pequeña de lo pedido falla. En los teléfonos el recorrido pasa también por lo que el launcher guarda
+detrás de «Más». La GPU es lavapipe de Mesa, que corre en el procesador. Por eso un resultado en verde no dice nada de los drivers de los
 teléfonos reales (Adreno, Mali, PowerVR) ni de la velocidad. No se usa contenido del juego original: lo que viene
 después de elegir el disco no se prueba. El artefacto `contact-sheet` junta las capturas de todos los casos.
 

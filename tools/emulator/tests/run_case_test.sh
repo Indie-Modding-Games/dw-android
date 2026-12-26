@@ -40,11 +40,23 @@ expect() {
 try works works 34 $VULKAN_1_3 hardware ok small
 expect 0 ui-demo "running, and after going home and back"
 
+expect 0 launcher "8 screens"
+
+try never-announced never-announced 34 $VULKAN_1_3 hardware ok big
+expect 1 install "FAILED: Android did not finish announcing it in 120 s: Test barrier failed"
+
+try short-screen short-screen 34 $VULKAN_1_3 hardware ok big
+expect 1 screen 'FAILED: asked for 1080x2400, Android answers "Override size: 1080x1920"'
+
 try no-demo no-demo 34 $VULKAN_1_3 hardware ok big
 expect 1 ui-demo "FAILED: the game is not running: ui demo: no document"
 
 try android-13 works 33 $VULKAN_1_1 blocked ok foldable
 expect 0 test-scene "not required (the launcher refuses this device)"
+expect 0 launcher "8 screens"
+
+try android-13-refused-twice works 33 $VULKAN_1_1 blocked unsuitable foldable
+expect 0 gpu "unsuitable"
 
 TRY_REFUSED=true try android-13-tried dies 33 $VULKAN_1_1 blocked ok big
 expect 0 refused-game "stopped answering; the emulator ended: Unhandled Vulkan structure"

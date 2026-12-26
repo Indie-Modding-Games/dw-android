@@ -134,7 +134,10 @@ async function newestPage(after) {
   return best;
 }
 
-const NAV = `[...document.querySelectorAll("#rail button")].filter((b) => b.offsetParent !== null)`;
+const NAV = `[...document.querySelectorAll("#rail button")].filter((b) => b.offsetParent !== null && !b.closest("#morePanel"))`;
+// The phone's bar keeps the main sections and puts the others behind this button.
+const MORE = "moreButton";
+const MORE_ENTRIES = `[...document.querySelectorAll("#morePanel button")]`;
 const MEASURE = `(() => {
   const seen = (node) => node.checkVisibility() && node.getBoundingClientRect().width > 0;
   const name = (node) => (node.id ? "#" + node.id : node.className.toString().split(" ")[0]) + " " + node.textContent.trim().slice(0, 30);
@@ -148,9 +151,20 @@ const MEASURE = `(() => {
 })()`;
 const CLOSE = `document.querySelectorAll("dialog[open]").forEach((dialog) => dialog.close())`;
 
+// The name is the section's: the entries of More have none of their own.
+const open = (button, other) => `(() => { const b = ${button}; if (!b) return ""; b.click(); return b.dataset.view || b.id || document.body.dataset.view || "${other}"; })()`;
+
 async function tour(after) {
   const { page, born } = await until("the launcher's page", () => newestPage(after));
   const report = { born, system: null, screens: {} };
+  const visit = async (button, other) => {
+    const name = await page.run(open(button, other));
+    if (!name || name === "home") return name;
+    await sleep(SETTLE_MS);
+    shoot(name);
+    report.screens[name] = await page.run(MEASURE);
+    return name;
+  };
   try {
     await sleep(SETTLE_MS);
     report.system = await page.run(`window.__TAURI__.core.invoke("check_system", { again: true })`);
@@ -158,11 +172,14 @@ async function tour(after) {
     report.screens.home = await page.run(MEASURE);
     const buttons = await page.run(`${NAV}.length`);
     for (let index = 0; index < buttons; ++index) {
-      const name = await page.run(`(() => { const b = ${NAV}[${index}]; if (!b) return ""; b.click(); return b.dataset.view || b.id || "item${index}"; })()`);
-      if (!name || name === "home") continue;
-      await sleep(SETTLE_MS);
-      shoot(name);
-      report.screens[name] = await page.run(MEASURE);
+      if ((await visit(`${NAV}[${index}]`, `item${index}`)) === MORE) {
+        const entries = await page.run(`${MORE_ENTRIES}.length`);
+        if (!entries) throw new Error("More opens nothing");
+        for (let entry = 0; entry < entries; ++entry) {
+          if (entry > 0) await page.run(open(`document.getElementById("${MORE}")`, MORE));
+          await visit(`${MORE_ENTRIES}[${entry}]`, `more${entry}`);
+        }
+      }
       await page.run(CLOSE);
     }
   } finally {

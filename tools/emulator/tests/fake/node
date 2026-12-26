@@ -1,2 +1,4 @@
 #!/usr/bin/env bash
+# Android makes the launcher's activity again when the news of its installation finds it open.
+[[ -e "$STATE/announced" ]] || { echo "launcher_tour: a newer page took its place" >&2; exit 1; }
 echo "8 screens, graphics $LAUNCHER"
