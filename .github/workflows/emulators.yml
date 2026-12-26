@@ -1,0 +1,201 @@
+name: Emulators
+
+# The released APK on emulated phones and tablets (docs/en/android.md): the launcher's screens, the
+# engine's own GPU check, and the engine started with its test scene and interface demo. No content of
+# the original game is used. It tests an APK that is already published, so a change of the game shows
+# here once a release carries it, not in its pull request.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The dw-engine release whose APK to try (empty, the newest one with an APK)
+        type: string
+        default: ''
+  push:
+    branches: [main]
+    paths: ['.github/workflows/emulators.yml', 'tools/emulator/**', 'tools/lib.sh', 'probe/**']
+  schedule:
+    - cron: '0 6 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: emulators-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  APK_REPOSITORY: Indie-Modding-Games/dw-engine
+  APK_NAME: dwe-launcher_.*_android-x86_64[.]apk$
+
+jobs:
+  # The APK to try, and whether the daily run already tried it.
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      id: ${{ steps.find.outputs.id }}
+      name: ${{ steps.find.outputs.name }}
+      digest: ${{ steps.find.outputs.digest }}
+      wanted: ${{ github.event_name != 'schedule' || steps.tried.outputs.cache-hit != 'true' }}
+    steps:
+      - name: Find the APK
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          if [[ -n "$TAG" ]]; then
+            releases="$(gh api "repos/$APK_REPOSITORY/releases/tags/$TAG" --jq '[.]')"
+          else
+            releases="$(gh api "repos/$APK_REPOSITORY/releases?per_page=30")"
+          fi
+          asset="$(jq -c --arg name "$APK_NAME" \
+            '[.[] | select(.draft | not) | .tag_name as $tag | .assets[] | select(.name | test($name)) | {id, name, digest, tag: $tag}] | first // empty' \
+            <<<"$releases")"
+          [[ -n "$asset" ]] || { echo "::error::no release has an x86_64 APK"; exit 1; }
+          jq -r '"\(.name) of \(.tag) (\(.digest))"' <<<"$asset" >> "$GITHUB_STEP_SUMMARY"
+          jq -r '"id=\(.id)", "name=\(.name)", "digest=\(.digest | sub("^sha256:"; ""))"' <<<"$asset" >> "$GITHUB_OUTPUT"
+
+      - name: Was it tried already
+        id: tried
+        uses: actions/cache/restore@v4
+        with:
+          path: tried
+          key: emulators-${{ steps.find.outputs.digest }}
+          lookup-only: true
+
+  phone:
+    name: ${{ matrix.name || format('Android {0} {1}', matrix.android, matrix.profile) }}
+    needs: apk
+    if: needs.apk.outputs.wanted == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        android: [13, 14, 15, 16]
+        profile: [small, big, tablet, foldable]
+        gpu: [lavapipe]
+        pages: [4k]
+        include:
+          - { name: Android 12 refuses it, android: 12, profile: refused, gpu: lavapipe, pages: 4k }
+          # Its driver has no 64-bit integers in shaders, as many phones: the launcher has to say so.
+          - { name: Android 14 without the GPU, android: 14, profile: big, gpu: swiftshader, pages: 4k }
+          - { name: Android 16 with 16 KB pages, android: 16, profile: big, gpu: lavapipe, pages: 16k }
+    env:
+      CASE: android-${{ matrix.android }}-${{ matrix.profile }}-${{ matrix.gpu }}-${{ matrix.pages }}
+    steps:
+      # Without the engine's submodule: only this repository's scripts are used.
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Open the virtual machine's device
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo udevadm settle
+
+      - name: Download the APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASSET: ${{ needs.apk.outputs.id }}
+          DIGEST: ${{ needs.apk.outputs.digest }}
+        run: |
+          gh api -H 'Accept: application/octet-stream' "repos/$APK_REPOSITORY/releases/assets/$ASSET" > "$RUNNER_TEMP/dwe.apk"
+          echo "$DIGEST  $RUNNER_TEMP/dwe.apk" | sha256sum --check
+
+      - name: The libraries are aligned to 16 KB pages
+        if: matrix.pages == '16k'
+        run: tools/check_pages.sh "$RUNNER_TEMP/dwe.apk"
+
+      - name: Start the emulator
+        env:
+          ANDROID_VERSION: ${{ matrix.android }}
+          PAGES: ${{ matrix.pages }}
+          GPU: ${{ matrix.gpu }}
+        run: |
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          case "$ANDROID_VERSION" in
+            12) api=31 ;;
+            *) api=$((ANDROID_VERSION + 20)) ;;
+          esac
+          serial="$(tools/emulator/avd.sh start "$api" "$PAGES" "$GPU" "$RUNNER_TEMP/emulator" | tail -n 1)"
+          echo "SERIAL=$serial" >> "$GITHUB_ENV"
+
+      - name: Install is refused
+        if: matrix.profile == 'refused'
+        run: tools/emulator/run_case.sh --refused "$SERIAL" "$RUNNER_TEMP/dwe.apk" "shots/$CASE"
+
+      - name: Try the launcher and the game
+        if: matrix.profile != 'refused'
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          tools/emulator/build_probe.sh "$RUNNER_TEMP/probe"
+          tools/emulator/run_case.sh "$SERIAL" "$PROFILE" "$RUNNER_TEMP/dwe.apk" "shots/$CASE" "$RUNNER_TEMP/probe/libdwe-probe.so"
+
+      - name: Stop the emulator
+        if: always()
+        run: |
+          mkdir -p "shots/$CASE"
+          cp "$RUNNER_TEMP/emulator/emulator.log" "shots/$CASE/" || true
+          tools/emulator/avd.sh stop "$RUNNER_TEMP/emulator"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: case-${{ env.CASE }}
+          path: shots
+          retention-days: 7
+
+  sheet:
+    needs: [apk, phone]
+    if: always() && needs.apk.outputs.wanted == 'true' && needs.phone.result != 'cancelled'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: case-*
+          path: cases
+          merge-multiple: true
+
+      - name: One picture of everything
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet 'pillow==11.3.0'
+          "$RUNNER_TEMP/venv/bin/python" tools/emulator/contact_sheet.py cases sheets
+          {
+            echo '| Case | Result |'
+            echo '|---|---|'
+            for file in cases/*/result.json; do
+              jq -r --arg case "$(basename "$(dirname "$file")")" \
+                '"| \($case) | \(to_entries | map("\(.key): \(.value)") | join("<br>")) |"' "$file"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: contact-sheet
+          path: sheets
+          retention-days: 30
+
+      - name: Remember that it was tried
+        if: needs.phone.result == 'success'
+        run: mkdir -p tried && echo ok > tried/ok
+
+      - uses: actions/cache/save@v4
+        if: needs.phone.result == 'success'
+        continue-on-error: true
+        with:
+          path: tried
+          key: emulators-${{ needs.apk.outputs.digest }}

@@ -2,9 +2,10 @@
 set -euo pipefail
 
 # Stages the game into the launcher's Gradle project for one ABI: the engine's library and the
-# phone's dwx of an Android build (stripped), the extractor version, the team's packs, cooked here
-# with a dwx that runs on this machine (DWE_DWX) or already cooked (DWE_TEAM_PACKS, a folder of .pak
-# files), and the game's Java (game-java/), which must match the library.
+# phone's dwx of an Android build (stripped), the probe (probe/), the extractor version, the team's
+# packs, cooked here with a dwx that runs on this machine (DWE_DWX) or already cooked
+# (DWE_TEAM_PACKS, a folder of .pak files), and the game's Java (game-java/), which must match the
+# library.
 #
 # Usage: tools/stage_game.sh [<build folder> [<abi>]]
 # DWE_ANDROID_STAGE names another folder to stage into (jniLibs/, assets/ and game-java/ there), as
@@ -32,7 +33,10 @@ say "libraries ($abi)"
 libs="$ANDROID_MAIN_DIR/jniLibs/$abi"
 strip_into "$ndk" "$library" "$libs/libdwe-game.so"
 strip_into "$ndk" "$phone" "$libs/libdwx.so"
-du -h "$libs/libdwe-game.so" "$libs/libdwx.so"
+compile_probe_into "$ndk" "$abi" "$libs/libdwe-probe.so"
+du -h "$libs/libdwe-game.so" "$libs/libdwx.so" "$libs/libdwe-probe.so"
+ndk_readelf=("$ndk"/toolchains/llvm/prebuilt/*/bin/llvm-readelf*)
+READELF="${ndk_readelf[0]}" "$ANDROID_ROOT/tools/check_pages.sh" "$libs"/*.so
 
 version="$(extractor_version)"
 [[ -n "$version" ]] || fail "no extractor version in $EXTRACTOR_VERSION_HEADER"

@@ -168,11 +168,13 @@ referencias locales. Una llamada fallida da lo que leen los sensores sin bisagra
 - **Fin del proceso.** Cuando la activity termina se mata su proceso: un proceso en caché arrancaría la siguiente
   partida con los estáticos del motor de esta.
 - **Volumen.** Las teclas de volumen mueven el volumen multimedia, no el del timbre.
-- **Orientación.** Un teléfono, o la pantalla exterior de un plegable, se juega solo en horizontal (en cualquiera de
-  los dos sentidos, nunca en vertical); una tableta o un plegable abierto gira libremente. La regla mira la pantalla
-  entera (lado corto por debajo de 600 dp es pequeña), no la ventana: una ventana con bandas en la pantalla interior
-  de un plegable se bloquearía en horizontal para siempre. SDL pide sus orientaciones en cada cambio de superficie,
-  así que la regla sustituye lo que pida, y un cambio de configuración (plegar o desplegar) la vuelve a aplicar.
+- **Orientación.** El juego se juega solo en horizontal (en cualquiera de los dos sentidos, nunca en vertical), en
+  teléfonos, tabletas y plegables abiertos. Solo gira en una postura: la pantalla interior casi cuadrada de un plegable
+  (lados con una proporción de hasta 1,25) mientras está a medio abrir (bisagra de 30° a 147,5°), porque el formato DS
+  lo necesita. La regla mira la pantalla entera, no la ventana. SDL pide sus orientaciones en cada cambio de superficie,
+  así que la regla sustituye lo que pida; un cambio de configuración, o entrar y salir de esa postura, la vuelve a
+  aplicar. Android 17 ignora la orientación fija en pantallas de 600 dp o más salvo en los juegos: el manifiesto del
+  launcher dice que lo es.
 - **Bisagra.** El ángulo deja al juego reconocer la postura de DS (medio abierto, juego arriba, panel abajo). Es un
   sensor de cambios: tras una pausa se queda el ángulo anterior hasta que la bisagra se mueve.
 - **Sacudida.** Sacudir carga el remate de combate (el machaqueo de L1/R1). Un filtro de paso bajo quita la gravedad
@@ -239,6 +241,7 @@ pull requests no guardan ninguna):
 |---|---|
 | `jniLibs/<abi>/libdwe-game.so` | El juego, sin símbolos (`arm64-v8a`, `x86_64`) |
 | `jniLibs/<abi>/libdwx.so` | El `dwx` del teléfono, sin símbolos |
+| `jniLibs/<abi>/libdwe-probe.so` | La sonda que ejecuta la comprobación de GPU del propio motor |
 | `assets/EXTRACTOR_VERSION` | La versión del extractor de ese motor |
 | `assets/packs/*.pak` | Los paquetes del equipo y la interfaz clásica, cocinados |
 | `game-java/game/`, `game-java/sdl/` | Las activities del juego y el Java de SDL, que deben coincidir con las bibliotecas |
@@ -266,6 +269,33 @@ La clave de firma del APK sigue en dw-engine, cuya release firma los APK que com
 |---|---|
 | `tools/check_java.sh` | `java/` compila contra el `android.jar` del SDK (JDK 17) |
 | `tools/check_pins.sh` | `vcpkg-dwx/vcpkg.json` tiene la línea base de vcpkg del motor |
+
+### Teléfonos y tabletas emulados
+
+> Escrito y comprobado solo sin conexión: todavía no se ha ejecutado, ni en GitHub Actions ni en un equipo.
+
+`.github/workflows/emulators.yml` prueba el APK x86_64 publicado más reciente (o el de la release que se indique) a mano,
+cada día si hay un APK que no haya probado, y cuando cambian sus propios scripts en `main`. Prueba un APK ya publicado,
+así que un cambio del juego se ve aquí cuando una release lo lleva.
+
+| Caso | Qué comprueba |
+|---|---|
+| Android 13, 14, 15 y 16, cada uno con un teléfono pequeño, uno grande, una tableta y un plegable | La instalación, cada pantalla del launcher (una captura, y lo que se desborda o mide menos de 44 px), la comprobación de GPU del propio motor, y el motor arrancado con su escena de prueba y la demo de la interfaz, también tras salir al inicio y volver |
+| Android 14 con SwiftShader | Una GPU sin enteros de 64 bits en los shaders: un launcher que lleve la sonda debe rechazarla igual que el motor |
+| Android 16 con páginas de memoria de 16 KB | Que las bibliotecas cargan ahí |
+| Android 12 | Que la instalación se rechaza |
+
+Las pantallas se ponen en un mismo dispositivo virtual con `wm size` y `wm density` (`tools/emulator/profiles.sh`), y la
+GPU es lavapipe de Mesa, que corre en el procesador. Por eso un resultado en verde no dice nada de los drivers de los
+teléfonos reales (Adreno, Mali, PowerVR) ni de la velocidad. No se usa contenido del juego original: lo que viene
+después de elegir el disco no se prueba. El artefacto `contact-sheet` junta las capturas de todos los casos.
+
+`tools/emulator/local.sh <APK>` prueba las mismas pantallas en un PC con Linux, un emulador cada vez, y termina con las
+mismas hojas. Necesita `/dev/kvm` (la virtualización activada en la BIOS) y no descarga nada salvo que pases `--install`: sin
+esa opción dice qué falta (el emulador y una imagen del sistema de unos 1,5 GB por versión de Android).
+
+`probe/dwe_probe.c` es un programa pequeño que carga `libdwe-game.so` y llama a su `main`, para que el motor responda a
+`--check-system` sin su activity. El paquete lo lleva como `libdwe-probe.so`.
 
 ### La compilación de desarrollo (`android.sh`)
 
@@ -308,8 +338,8 @@ por defecto; `--help` lista las opciones). Sus partes viven en `tools/`, un arch
 `dwx` es C++26 compilado con Clang y libc++ 22 en PC ([ADR 0002](https://indie-modding-games.github.io/dw-engine/es/adr/0002-cpp26)). El NDK trae su propio
 Clang y su libc++ de una misma revisión de LLVM; se usa el **NDK r30** (`30.0.16248370`, LLVM `clang-r574158c`, la
 rama de desarrollo de LLVM 22), con `c++_static` (libc++ enlazada dentro de `libdwx.so`, como libc++ se enlaza
-estática en Linux y macOS), Android 13 (API 33) como mínimo de la app (el del juego) y páginas de 16 KB. Cuando va por detrás de lo que usa el
-código, en este orden: un shim pequeño en `core`, como el que el motor tiene para `std::from_chars` de coma flotante
+estática en Linux y macOS), Android 13 (API 33) como mínimo de la app (el del juego) y páginas de
+16 KB (`tools/check_pages.sh` detiene la preparación si una biblioteca no las cumple). Cuando va por detrás de lo que usa el código, en este orden: un shim pequeño en `core`, como el que el motor tiene para `std::from_chars` de coma flotante
 con la libc++ antigua de Apple (`engine/packages/engine/core`); un NDK más nuevo; o nuestro propio Clang y libc++ compilados
 para Android contra el sysroot del NDK, como hace `engine/packages/tooling/package/macos_cross_libs.sh` para los Mac Intel.
 

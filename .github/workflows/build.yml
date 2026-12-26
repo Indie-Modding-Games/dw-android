@@ -186,7 +186,7 @@ jobs:
           retention-days: 7
           overwrite: true
 
-  # jniLibs/<abi>/{libdwe-game.so,libdwx.so}, assets/EXTRACTOR_VERSION, assets/packs/*.pak and
+  # jniLibs/<abi>/{libdwe-game.so,libdwx.so,libdwe-probe.so}, assets/EXTRACTOR_VERSION, assets/packs/*.pak and
   # game-java/{game,sdl}, as tools/stage_game.sh stages them into the launcher's Gradle project.
   bundle:
     needs: libs
@@ -235,7 +235,8 @@ jobs:
           bundle=("$RUNNER_TEMP"/bundle/dwe-android-game-*.tar.xz)
           listing="$(tar -tJf "${bundle[0]}")"
           for file in jniLibs/arm64-v8a/libdwe-game.so jniLibs/arm64-v8a/libdwx.so jniLibs/x86_64/libdwe-game.so \
-            jniLibs/x86_64/libdwx.so assets/EXTRACTOR_VERSION assets/packs/game.pak \
+            jniLibs/x86_64/libdwx.so jniLibs/arm64-v8a/libdwe-probe.so jniLibs/x86_64/libdwe-probe.so \
+            assets/EXTRACTOR_VERSION assets/packs/game.pak \
             game-java/game/org/indiemoddinggames/dwe/DweActivity.java game-java/sdl/SDLActivity.java; do
             grep -qxF "$file" <<<"$listing" || { echo "The bundle has no $file" >&2; exit 1; }
           done
