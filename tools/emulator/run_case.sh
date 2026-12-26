@@ -27,6 +27,7 @@ readonly SCENE_SECONDS=15
 readonly RESUME_SECONDS=6
 readonly PROBE_SECONDS=60
 readonly INSTALL_SECONDS=180
+readonly ANNOUNCE_SECONDS=120
 readonly TOUR_SECONDS=240
 readonly CASE_SECONDS=1200
 readonly DEMO_CONTENT=/data/local/tmp/dwe-demo
@@ -131,10 +132,15 @@ check_refused() {
 }
 
 set_screen() {
-  local width height density
+  local width height density real
   read -r width height density <<<"$1"
   adbs shell wm size "${width}x$height"
   adbs shell wm density "$density"
+  # "Physical size: 720x1280", and "Override size: 1080x2400" after it when they differ.
+  real="$(adbs shell wm size | tr -d '\r' | tail -n 1)"
+  [[ "$real" == *" ${width}x$height" ]] && return
+  require_device
+  wrong screen "asked for ${width}x$height, Android answers \"$real\""
 }
 
 prepare() {
@@ -154,7 +160,20 @@ prepare() {
 install_app() {
   local answer
   answer="$(adb_for "$INSTALL_SECONDS" install -r -g "$apk" 2>&1)" || { wrong install "$(tail -n1 <<<"$answer")"; return 1; }
+  wait_until_announced || return 1
   note install ok
+}
+
+# Android makes an open activity again when the news of its installation arrives, which on a device
+# that has just started can be half a minute after `adb install` answers.
+wait_until_announced() {
+  local answer
+  local -a news=(wait-for-broadcast-barrier --flush-broadcast-loopers)
+  ((api >= 34)) || news=(wait-for-broadcast-idle)
+  answer="$(adb_for "$ANNOUNCE_SECONDS" shell am "${news[@]}" 2>&1)" && return 0
+  require_device
+  wrong install "Android did not finish announcing it in $ANNOUNCE_SECONDS s: $(tail -n1 <<<"$answer")"
+  return 1
 }
 
 tour_launcher() {
@@ -197,7 +216,7 @@ check_gpu() {
   fi
   if [[ "$expected" == engine-refuses ]]; then
     [[ "$answer" != ok ]] || wrong gpu "ok, and this GPU lacks what the engine needs"
-  elif [[ "$answer" != ok ]]; then
+  elif [[ "$expected" == plays && "$answer" != ok ]]; then
     wrong gpu "the engine refuses it: $answer"
   fi
   # A launcher that carries the probe asks the engine too, so the two have to agree.
@@ -308,7 +327,8 @@ read -r width height density shut_width shut_height <<<"$screen"
 note profile "$profile"
 step=prepare
 prepare
-expected="$(expected_game "$(adbs shell getprop ro.build.version.sdk | tr -d '\r')" "${EMULATOR_GPU:-lavapipe}")"
+api="$(adbs shell getprop ro.build.version.sdk | tr -d '\r')"
+expected="$(expected_game "$api" "${EMULATOR_GPU:-lavapipe}")"
 note expected "$expected"
 set_screen "$width $height $density"
 step=install

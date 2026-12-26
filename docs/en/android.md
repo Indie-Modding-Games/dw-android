@@ -289,7 +289,9 @@ Every `adb` call has a limit (`tools/emulator/adb.sh`) and `logcat.txt` is writt
 fails in a few minutes with its log and the emulator's last fatal line in `result.json`. `tools/emulator/tests/run_case_test.sh`
 checks all this against a fake `adb`.
 
-The screens are set on one virtual device with `wm size` and `wm density` (`tools/emulator/profiles.sh`), and the GPU is
+The screens are set on one virtual device with `wm size` and `wm density` (`tools/emulator/profiles.sh`). Android accepts up
+to three times the device's own screen, 720x1280 here (`tools/emulator/avd.sh`), and a case whose screen comes out smaller
+than asked fails. On phones the tour also goes through what the launcher keeps behind "More". The GPU is
 Mesa's lavapipe, which runs on the processor. So a green run says nothing about the drivers of real phones (Adreno,
 Mali, PowerVR) nor about speed. No content of the original game is used: what comes after choosing the disc is not
 tried. The `contact-sheet` artifact joins the shots of every case.

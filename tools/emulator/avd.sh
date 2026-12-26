@@ -18,6 +18,10 @@ readonly BOOT_SECONDS=420
 readonly BOOT_CALL_SECONDS=10
 readonly EMULATOR_MEMORY_MB=4096
 readonly EMULATOR_CORES=4
+# Android takes from `wm size` at most three times the longest side of the device's own screen, and
+# the emulator's default is 320x640: every screen of profiles.sh was cut at 1920.
+readonly EMULATOR_WIDTH=720
+readonly EMULATOR_HEIGHT=1280
 
 action="${1:?usage: avd.sh start|stop ...}"
 
@@ -54,6 +58,9 @@ start_emulator() {
     echo "hw.ramSize=$EMULATOR_MEMORY_MB"
     echo "hw.cpu.ncore=$EMULATOR_CORES"
     echo "hw.keyboard=yes"
+    echo "hw.lcd.width=$EMULATOR_WIDTH"
+    echo "hw.lcd.height=$EMULATOR_HEIGHT"
+    echo "skin.path=${EMULATOR_WIDTH}x$EMULATOR_HEIGHT"
     echo "disk.dataPartition.size=6G"
   } >>"$out/avd/dwe.avd/config.ini"
   serial="emulator-$port"

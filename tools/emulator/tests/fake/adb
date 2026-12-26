@@ -25,8 +25,19 @@ case "$*" in
   "shell test -f"*) exit 1 ;;
   *--check-system*) printf 'dwe-check-system 1\nresult=%s\n' "$ENGINE" ;;
   logcat) echo "log starts"; exec tail -n 0 -f "$STATE/log" ;;
+  "shell wm size "*) echo "${*##* }" >"$STATE/size" ;;
+  "shell wm size")
+    printf 'Physical size: 720x1280\n'
+    if [[ "$SCENE" == short-screen ]]; then echo "Override size: 1080x1920"; else echo "Override size: $(<"$STATE/size")"; fi
+    ;;
   "exec-out screencap -p") echo png ;;
   install*) echo Success ;;
+  "shell am wait-for-broadcast-barrier"*)
+    if ((API < 34)); then echo "Unknown command: wait-for-broadcast-barrier"; exit 255; fi
+    [[ "$SCENE" != never-announced ]] || { echo "Test barrier failed due to queue 1138"; hang; }
+    touch "$STATE/announced"
+    ;;
+  "shell am wait-for-broadcast-idle") touch "$STATE/announced" ;;
   *"am start -W"*DweActivity*)
     touch "$STATE/game"
     case "$SCENE:$*" in
