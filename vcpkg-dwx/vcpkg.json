@@ -7,6 +7,7 @@
     "entt",
     "glm",
     "lodepng",
+    { "name": "libwebp", "default-features": false, "features": ["simd"] },
     "cgltf",
     "zstd",
     "opus",
