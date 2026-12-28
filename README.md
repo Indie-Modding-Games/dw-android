@@ -24,8 +24,10 @@ The CI builds the bundle on GitHub's runners (Actions > CI, artifact `android-ga
 and NDK r30, a JDK 17, CMake, Ninja and vcpkg (or the engine's development image, as `tools/build_ci.sh` uses it):
 
 ```sh
-git clone --recurse-submodules git@github.com:Indie-Modding-Games/dw-android.git
+git clone git@github.com:Indie-Modding-Games/dw-android.git
 cd dw-android
+git submodule update --init                # the engine
+git -C engine submodule update --init      # its classic UI and disc reader
 ./android.sh doctor        # what is missing
 ./android.sh build         # the game and the phone's dwx for arm64
 tools/check_java.sh        # the game's Java against the SDK

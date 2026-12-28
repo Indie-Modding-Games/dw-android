@@ -19,7 +19,7 @@ the app folders and process start of `engine/packages/engine/platform` and the V
 | Part | On Android | From |
 |---|---|---|
 | Launcher | `MainActivity`, Tauri's activity with the launcher's web UI | [dw-launcher](https://github.com/Indie-Modding-Games/dw-launcher) (the same crate as on PC, built as `libdwe_launcher.so`) |
-| Disc reader | `libdwx.so`: the `dwx` program under a library's name, one per ABI | `engine/apps/dwx`, cross-compiled with the NDK |
+| Disc reader | `libdwx.so`: the `dwx` program under a library's name, one per ABI | `engine/packages/extractor/dwx`, cross-compiled with the NDK |
 | Game | `DweActivity` (SDL, process `:game`) with `libdwe-game.so` and the team's packs | `engine/apps/game` and `java/`, staged by `tools/stage_game.sh` |
 
 Android only lets an app run programs from its own library folder, so `dwx` is packaged as `lib/<abi>/libdwx.so` and

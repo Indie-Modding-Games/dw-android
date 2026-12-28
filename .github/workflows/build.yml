@@ -67,10 +67,14 @@ jobs:
           echo "DWE_CCACHE_DIR=$RUNNER_TEMP/ccache" >> "$GITHUB_ENV"
           echo "DWE_JOB_START=$(date +%s)" >> "$GITHUB_ENV"
 
-      # The engine and its classic UI (the UI's packs are cooked with the team's).
+      # The engine, its classic UI (the UI's packs are cooked with the team's) and its disc reader.
       - uses: actions/checkout@v4
         with:
-          submodules: recursive
+          submodules: true
+
+      # Only the engine's own submodules: theirs pin the engine again, for their tests.
+      - name: Engine's submodules
+        run: git -C engine submodule update --init --depth=1
 
       - name: Engine
         uses: ./.github/actions/engine-ref
