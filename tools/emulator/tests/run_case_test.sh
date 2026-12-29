@@ -42,6 +42,15 @@ expect 0 ui-demo "running, and after going home and back"
 
 expect 0 launcher "8 screens"
 
+try stuck stuck 34 $VULKAN_1_3 hardware ok big
+expect 1 launcher "FAILED: launcher_tour: timed out waiting for the launcher's page"
+if ! grep -q 'at a.Stuck.wait' "$STATE/said.txt" || ! grep -q 'libc.so (syscall+28)' "$STATE/said.txt" \
+  || grep -q '"other"' "$STATE/said.txt"; then
+  echo "WRONG: stuck does not say where the launcher's main thread is"
+  sed 's/^/  | /' "$STATE/said.txt"
+  wrong=1
+fi
+
 try never-announced never-announced 34 $VULKAN_1_3 hardware ok big
 expect 1 install "FAILED: Android did not finish announcing it in 120 s: Test barrier failed"
 
