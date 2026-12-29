@@ -29,6 +29,7 @@ readonly PROBE_SECONDS=60
 readonly INSTALL_SECONDS=180
 readonly ANNOUNCE_SECONDS=120
 readonly TOUR_SECONDS=240
+readonly STACK_LINES=30
 readonly CASE_SECONDS=1200
 readonly DEMO_CONTENT=/data/local/tmp/dwe-demo
 # What check_declared_vulkan of the launcher takes at least, as Android encodes it: 1.2.
@@ -176,6 +177,18 @@ wait_until_announced() {
   return 1
 }
 
+# A page that never answers is often a stuck main thread: its stacks (Java, native) go to the
+# case's folder and the top of each to the log.
+main_thread() {
+  local pid kind
+  pid="$(adbs shell pidof "$ANDROID_PACKAGE" | tr -d '\r' | cut -d' ' -f1 || true)"
+  [[ -n "$pid" ]] || return 0
+  for kind in j b; do
+    adbs shell debuggerd "-$kind" "$pid" >"$out/$1-stack-$kind.txt" 2>&1 || true
+    grep -a -m1 -A "$STACK_LINES" -E "^\"main\"|sysTid=$pid( |$)" "$out/$1-stack-$kind.txt" | sed '/^$/,$d' || true
+  done
+}
+
 tour_launcher() {
   local prefix="$1" answer
   shift
@@ -187,6 +200,7 @@ tour_launcher() {
     require_device
     shot "$prefix-failed"
     wrong "$prefix" "$(tail -n1 <<<"$answer")"
+    main_thread "$prefix"
   fi
   alive "$ANDROID_PACKAGE" || wrong "$prefix-alive" "the launcher is not running"
 }

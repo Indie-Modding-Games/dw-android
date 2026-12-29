@@ -51,4 +51,6 @@ case "$*" in
     ;;
   "shell pidof "*:game) if has game; then echo 42; else exit 1; fi ;;
   "shell pidof "*) echo 41 ;;
+  "shell debuggerd -j "*) printf '"main" prio=5 tid=1 Native\n  at a.Stuck.wait(Native method)\n\n"other" prio=5\n' ;;
+  "shell debuggerd -b "*) printf '"a.launcher" sysTid=41\n  #00 pc 01 libc.so (syscall+28)\n\n"other" sysTid=42\n' ;;
 esac
