@@ -97,9 +97,15 @@ jobs:
           cat "$ANDROID_HOME/ndk/$NDK_VERSION/source.properties"
 
       # The engine's image, pulled when this repository may read it, built from engine/.devcontainer
-      # otherwise.
+      # otherwise. Its compiler comes from a server that drops connections: a new try goes on from
+      # the layers already built.
       - name: Development image
-        run: engine/packages/tooling/ci/image.sh dev
+        run: |
+          for wait in 15 45 90 0; do
+            engine/packages/tooling/ci/image.sh dev && exit 0
+            sleep "$wait"
+          done
+          exit 1
 
       - name: Restore the vcpkg binary cache
         uses: actions/cache/restore@v4
