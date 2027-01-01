@@ -54,6 +54,12 @@ if [[ -n "$cooked" ]]; then
 else
   cook_team_packs_into "$TEAM_PACKS_DIR" "$dwx"
 fi
+[[ -f "$TEAM_PACKS_DIR/ui_modern.pak" ]] || fail "no pack of the second interface in $TEAM_PACKS_DIR"
+second="$(second_ui)"
+cp "$second/UI_ADDONS" "$ANDROID_MAIN_DIR/assets/UI_ADDONS"
+mkdir -p "$ANDROID_MAIN_DIR/assets/licenses/orion"
+cp "$second/build/orion/aarch64-linux-android/licenses.txt" "$ANDROID_MAIN_DIR/assets/licenses/orion/library.txt"
+cp "$second/build/screens-licenses.txt" "$ANDROID_MAIN_DIR/assets/licenses/orion/screens.txt"
 staged=("$TEAM_PACKS_DIR"/*)
 echo "packs: ${staged[*]##*/}"
 

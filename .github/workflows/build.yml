@@ -246,7 +246,7 @@ jobs:
           listing="$(tar -tJf "${bundle[0]}")"
           for file in jniLibs/arm64-v8a/libdwe-game.so jniLibs/arm64-v8a/libdwx.so jniLibs/x86_64/libdwe-game.so \
             jniLibs/x86_64/libdwx.so jniLibs/arm64-v8a/libdwe-probe.so jniLibs/x86_64/libdwe-probe.so \
-            assets/EXTRACTOR_VERSION assets/packs/game.pak \
+            assets/EXTRACTOR_VERSION assets/UI_ADDONS assets/packs/game.pak assets/packs/ui_modern.pak \
             game-java/game/org/indiemoddinggames/dwe/DweActivity.java game-java/sdl/SDLActivity.java; do
             grep -qxF "$file" <<<"$listing" || { echo "The bundle has no $file" >&2; exit 1; }
           done
