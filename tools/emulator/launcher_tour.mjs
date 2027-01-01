@@ -106,6 +106,7 @@ function devtools() {
 }
 
 const LOOK = `({ born: performance.timeOrigin, ready: Boolean(document.getElementById("homeTitle")?.textContent) })`;
+const HOME = `document.querySelector('#sidebar .side-item[data-view="home"]').click()`;
 const TEXT_HEIGHT = `(() => { const text = document.createRange(); text.selectNodeContents(document.getElementById("homeTitle")); return text.getClientRects()[0]?.height ?? 0; })()`;
 
 // A recreated activity can leave its old page listed, so every page is asked and the newest wins.
@@ -167,6 +168,8 @@ async function tour(before) {
     return name;
   };
   try {
+    // A page that was kept is still at the section the earlier tour ended in.
+    await page.run(HOME);
     await sleep(SETTLE_MS);
     report.system = await page.run(`window.__TAURI__.core.invoke("check_system", { again: true })`);
     shoot("home");
