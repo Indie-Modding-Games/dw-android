@@ -257,7 +257,8 @@ de este repositorio lleva la misma etiqueta, el paquete y `SHA256SUMS`. El orden
 2. aquí, el submódulo movido a su etiqueta (`git -C engine checkout <etiqueta>`, `git -C engine submodule update
    --init`, commit de `engine`), fusionado;
 3. *Actions → Release → Run workflow* aquí;
-4. la release de dw-launcher, que toma de aquí el paquete más nuevo;
+4. la release de dw-launcher, que toma de aquí el paquete más nuevo; con `trial` es una versión preliminar, que se prueba
+   con *Emulators* antes de pasar a normal;
 5. la versión del launcher subida en dw-engine (`packages/tooling/package/launcher-version`).
 
 La clave de firma del APK sigue en dw-engine, cuya release firma los APK que compila dw-launcher
@@ -274,7 +275,9 @@ La clave de firma del APK sigue en dw-engine, cuya release firma los APK que com
 
 `.github/workflows/emulators.yml` prueba el APK x86_64 publicado más reciente (o el de la release que se indique) a mano,
 cada día si hay un APK que no haya probado, y cuando cambian sus propios scripts en `main`. Prueba un APK ya publicado,
-así que un cambio del juego se ve aquí cuando una release lo lleva.
+así que un cambio del juego se ve aquí cuando una release lo lleva. `repository: dw-launcher` toma el APK de un launcher
+que dw-engine aún no ha publicado, y los teléfonos pequeños comprueban además que un texto del sistema más grande conserva
+la página del launcher.
 
 | Caso | Qué comprueba |
 |---|---|

@@ -3,8 +3,8 @@
 //
 // Usage: node launcher_tour.mjs <serial> <package> <out folder> <prefix> [<earlier prefix>]
 // Writes <prefix>-<screen>.png and tour.json (per screen: what overflows and buttons under 44 px).
-// <earlier prefix> is a tour made before a change that recreates the launcher's activity: this one
-// waits for a page newer than that tour's and starts again if Android replaces it once more.
+// <earlier prefix> is a tour made with a smaller text on the phone: this one wants the same page, never
+// started again, with its text grown.
 import { execFileSync } from "node:child_process";
 import { readFileSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -21,7 +21,7 @@ const SETTLE_MS = 1_200;
 const CALL_MS = 30_000;
 const LOOK_MS = 5_000;
 const ADB_MS = 30_000;
-const REPLACED_PAGES = 3;
+const TEXT_GROWS = 1.2;
 const SHOT_BYTES = 64 * 1024 * 1024;
 const MIN_TARGET = 44;
 
@@ -106,10 +106,12 @@ function devtools() {
 }
 
 const LOOK = `({ born: performance.timeOrigin, ready: Boolean(document.getElementById("homeTitle")?.textContent) })`;
+const HOME = `document.querySelector('#sidebar .side-item[data-view="home"]').click()`;
+const TEXT_HEIGHT = `(() => { const text = document.createRange(); text.selectNodeContents(document.getElementById("homeTitle")); return text.getClientRects()[0]?.height ?? 0; })()`;
 
 // A recreated activity can leave its old page listed, so every page is asked and the newest wins.
 let seen = [];
-async function newestPage(after) {
+async function newestPage(after = 0) {
   const port = devtools();
   const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(LOOK_MS) })).json();
   seen = [];
@@ -154,9 +156,9 @@ const CLOSE = `document.querySelectorAll("dialog[open]").forEach((dialog) => dia
 // The name is the section's: the entries of More have none of their own.
 const open = (button, other) => `(() => { const b = ${button}; if (!b) return ""; b.click(); return b.dataset.view || b.id || document.body.dataset.view || "${other}"; })()`;
 
-async function tour(after) {
-  const { page, born } = await until("the launcher's page", () => newestPage(after));
-  const report = { born, system: null, screens: {} };
+async function tour(before) {
+  const { page, born } = await until("the launcher's page", () => newestPage());
+  const report = { born, text: 0, system: null, screens: {} };
   const visit = async (button, other) => {
     const name = await page.run(open(button, other));
     if (!name || name === "home") return name;
@@ -166,9 +168,14 @@ async function tour(after) {
     return name;
   };
   try {
+    // A page that was kept is still at the section the earlier tour ended in.
+    await page.run(HOME);
     await sleep(SETTLE_MS);
     report.system = await page.run(`window.__TAURI__.core.invoke("check_system", { again: true })`);
     shoot("home");
+    report.text = await page.run(TEXT_HEIGHT);
+    if (before && before.born !== born) throw new Error("the new text size started the page again");
+    if (before && report.text < before.text * TEXT_GROWS) throw new Error(`the text stayed at ${report.text} px, it was ${before.text}`);
     report.screens.home = await page.run(MEASURE);
     const buttons = await page.run(`${NAV}.length`);
     for (let index = 0; index < buttons; ++index) {
@@ -193,15 +200,11 @@ async function tour(after) {
 
 const file = join(out, "tour.json");
 const all = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
-const after = earlier ? (all[earlier]?.born ?? 0) : 0;
 let report;
-for (let replaced = 0; !report; ++replaced) {
-  try {
-    report = { ...(await tour(after)), replaced };
-  } catch (error) {
-    if (earlier && error instanceof PageGone && replaced < REPLACED_PAGES) continue;
-    report = { error: error.message, replaced, pages: seen };
-  }
+try {
+  report = await tour(earlier && all[earlier]);
+} catch (error) {
+  report = { error: error.message, pages: seen };
 }
 if (forwarded) {
   try {

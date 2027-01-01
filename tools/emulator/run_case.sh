@@ -189,12 +189,34 @@ main_thread() {
   done
 }
 
-tour_launcher() {
-  local prefix="$1" answer
-  shift
-  step="$prefix"
+# What Android wrote when the launcher's process ended, for the log: nobody has to open the case's folder.
+launcher_end() {
+  sleep 1
+  grep -aE "Process $ANDROID_PACKAGE |Killing .*:$ANDROID_PACKAGE/|lowmemorykiller|Fatal signal|FATAL EXCEPTION|Render process|am_(kill|proc_died|crash)" \
+    "$out/logcat.txt" | tail -n 12 || true
+}
+
+# Google's services restart themselves on a fresh emulator, and Android ends every app that was using them.
+ended_by_services() {
+  sleep 1
+  grep -aqE "Killing [0-9]+:$ANDROID_PACKAGE/.* depends on provider com\.google\..* in dying proc" "$out/logcat.txt"
+}
+
+run_tour() {
   adbs shell am start -W -n "$ANDROID_PACKAGE/$ANDROID_ACTIVITY" >/dev/null
-  if answer="$(timeout "$TOUR_SECONDS" node "$here/launcher_tour.mjs" "$serial" "$ANDROID_PACKAGE" "$out" "$prefix" "$@" 2>&1)"; then
+  timeout "$TOUR_SECONDS" node "$here/launcher_tour.mjs" "$serial" "$ANDROID_PACKAGE" "$out" "$@" 2>&1
+}
+
+tour_launcher() {
+  local prefix="$1" answer toured=true
+  step="$prefix"
+  answer="$(run_tour "$@")" || toured=false
+  if ! $toured && ! alive "$ANDROID_PACKAGE" && ended_by_services; then
+    note "$prefix-again" "Google's services restarted and took the launcher with them"
+    toured=true
+    answer="$(run_tour "$@")" || toured=false
+  fi
+  if $toured; then
     note "$prefix" "$answer"
   else
     require_device
@@ -202,7 +224,10 @@ tour_launcher() {
     wrong "$prefix" "$(tail -n1 <<<"$answer")"
     main_thread "$prefix"
   fi
-  alive "$ANDROID_PACKAGE" || wrong "$prefix-alive" "the launcher is not running"
+  alive "$ANDROID_PACKAGE" || {
+    wrong "$prefix-alive" "the launcher is not running"
+    launcher_end
+  }
 }
 
 # The engine's own answer about this device's GPU, as the launcher asks for it.
@@ -352,7 +377,7 @@ if [[ -n "${shut_width:-}" ]]; then
   fold_and_unfold "$width $height" "$shut_width $shut_height" "$density"
 fi
 if [[ "$profile" == small ]]; then
-  # Android makes the launcher's activity again, once or twice, with a new page each time.
+  # The launcher keeps its page and its text grows.
   adbs shell settings put system font_scale 1.5
   tour_launcher launcher-large-text launcher
   adbs shell settings put system font_scale 1.0
