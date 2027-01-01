@@ -10,9 +10,14 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: The dw-engine release whose APK to try (empty, the newest one with an APK)
+        description: The release whose APK to try (empty, the newest one with an APK)
         type: string
         default: ''
+      repository:
+        description: Whose release it is; dw-launcher's to try a launcher before dw-engine ships it
+        type: choice
+        options: [dw-engine, dw-launcher]
+        default: dw-engine
   push:
     branches: [main]
     paths: ['.github/workflows/emulators.yml', 'tools/emulator/**', 'tools/lib.sh', 'probe/**']
@@ -27,7 +32,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  APK_REPOSITORY: Indie-Modding-Games/dw-engine
+  APK_REPOSITORY: Indie-Modding-Games/${{ inputs.repository || 'dw-engine' }}
   APK_NAME: dwe-launcher_.*_android-x86_64[.]apk$
 
 jobs:
