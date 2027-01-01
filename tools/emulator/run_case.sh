@@ -189,6 +189,13 @@ main_thread() {
   done
 }
 
+# What Android wrote when the launcher's process ended, for the log: nobody has to open the case's folder.
+launcher_end() {
+  sleep 1
+  grep -aE "Process $ANDROID_PACKAGE |Killing .*:$ANDROID_PACKAGE/|lowmemorykiller|Fatal signal|FATAL EXCEPTION|Render process|am_(kill|proc_died|crash)" \
+    "$out/logcat.txt" | tail -n 12 || true
+}
+
 tour_launcher() {
   local prefix="$1" answer
   shift
@@ -202,7 +209,10 @@ tour_launcher() {
     wrong "$prefix" "$(tail -n1 <<<"$answer")"
     main_thread "$prefix"
   fi
-  alive "$ANDROID_PACKAGE" || wrong "$prefix-alive" "the launcher is not running"
+  alive "$ANDROID_PACKAGE" || {
+    wrong "$prefix-alive" "the launcher is not running"
+    launcher_end
+  }
 }
 
 # The engine's own answer about this device's GPU, as the launcher asks for it.
