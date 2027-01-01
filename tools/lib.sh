@@ -66,14 +66,19 @@ extractor_version() {
   sed -n 's/.*ExtractorVersion = \([0-9]*\);.*/\1/p' "$ENGINE_ROOT/$EXTRACTOR_VERSION_HEADER"
 }
 
-# Copies the team's and the UI's pack folders (those with a pack.yaml) into <folder> and cooks them
-# into .pak archives with a dwx that runs on this machine.
+# The second interface's files: its screens (packs/), UI_ADDONS, which tells the launcher that the game can open
+# them, and its licences. They are the same in the archive of every system.
+second_ui() { "$ENGINE_ROOT/packages/tooling/package/ui_modern.sh" aarch64-linux-android; }
+
+# Copies the team's and both interfaces' pack folders (those with a pack.yaml) into <folder> and cooks
+# them into .pak archives with a dwx that runs on this machine.
 cook_team_packs_into() {
-  local folder="$1" dwx="$2" pack
+  local folder="$1" dwx="$2" pack second
+  second="$(second_ui)"
   rm -rf "$folder"
   mkdir -p "$folder"
   for pack in "$ENGINE_ROOT"/packages/content/packs/*/ \
-    "$ENGINE_ROOT"/packages/ui_classic/packs/*/; do
+    "$ENGINE_ROOT"/packages/ui_classic/packs/*/ "$second"/packs/*/; do
     [[ ! -f "$pack/pack.yaml" ]] || cp -r "${pack%/}" "$folder/"
   done
   "$ENGINE_ROOT/packages/tooling/package/cook_team_packs.sh" "$folder" "$dwx"

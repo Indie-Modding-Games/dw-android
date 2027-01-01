@@ -42,12 +42,17 @@ game=(
   "${android[@]}" -DCMAKE_BUILD_TYPE=Release -DVCPKG_HOST_TRIPLET=x64-linux-libcxx-release -DDWE_PACKAGE=ON
 )
 
+# The second interface, already built for the phone (packages/tooling/package/ui_modern.sh).
 case "$preset" in
   android-arm64-game)
-    args+=("${game[@]}" -DANDROID_ABI=arm64-v8a -DVCPKG_TARGET_TRIPLET=arm64-android-libcxx)
+    orion="$("$engine/packages/tooling/package/ui_modern.sh" aarch64-linux-android)"
+    args+=("${game[@]}" -DANDROID_ABI=arm64-v8a -DVCPKG_TARGET_TRIPLET=arm64-android-libcxx
+      -DDWE_UI_BACKEND_DIRS="orion=$orion")
     ;;
   android-x64-game)
-    args+=("${game[@]}" -DANDROID_ABI=x86_64 -DVCPKG_TARGET_TRIPLET=x64-android-libcxx)
+    orion="$("$engine/packages/tooling/package/ui_modern.sh" x86_64-linux-android)"
+    args+=("${game[@]}" -DANDROID_ABI=x86_64 -DVCPKG_TARGET_TRIPLET=x64-android-libcxx
+      -DDWE_UI_BACKEND_DIRS="orion=$orion")
     ;;
   android-arm64-release)
     args+=("${android[@]}" -DCMAKE_BUILD_TYPE=RelWithDebInfo -DVCPKG_TARGET_TRIPLET=arm64-android-libcxx

@@ -243,7 +243,9 @@ pull requests no guardan ninguna):
 | `jniLibs/<abi>/libdwx.so` | El `dwx` del teléfono, sin símbolos |
 | `jniLibs/<abi>/libdwe-probe.so` | La sonda que ejecuta la comprobación de GPU del propio motor |
 | `assets/EXTRACTOR_VERSION` | La versión del extractor de ese motor |
-| `assets/packs/*.pak` | Los paquetes del equipo y la interfaz clásica, cocinados |
+| `assets/packs/*.pak` | Los paquetes del equipo y las dos interfaces, cocinados |
+| `assets/UI_ADDONS` | Las interfaces que este juego puede abrir además de la clásica; lo lee el launcher |
+| `assets/licenses/orion/` | Las licencias de las bibliotecas de la segunda interfaz |
 | `game-java/game/`, `game-java/sdl/` | Las activities del juego y el Java de SDL, que deben coincidir con las bibliotecas |
 
 La release de dw-launcher lo extrae en `src/main` de su proyecto de Gradle y compila `game-java` con su propio código.
