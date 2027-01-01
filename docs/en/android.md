@@ -250,7 +250,8 @@ the same tag, the bundle and `SHA256SUMS`. The order:
 2. here, the submodule moved to its tag (`git -C engine checkout <tag>`, `git -C engine submodule update --init`,
    commit `engine`), merged;
 3. *Actions → Release → Run workflow* here;
-4. dw-launcher's release, which takes the newest bundle from here;
+4. dw-launcher's release, which takes the newest bundle from here; with `trial` it is a prerelease, tried with *Emulators*
+   before it becomes a normal one;
 5. the launcher's version raised in dw-engine (`packages/tooling/package/launcher-version`).
 
 The APK's signing key stays in dw-engine, whose release signs the APKs dw-launcher builds
@@ -267,7 +268,8 @@ The APK's signing key stays in dw-engine, whose release signs the APKs dw-launch
 
 `.github/workflows/emulators.yml` tries the newest released x86_64 APK (or the one of a release you name) by hand,
 every day when there is an APK it has not tried, and when its own scripts change on `main`. It tests a published APK, so
-a change of the game shows here once a release carries it.
+a change of the game shows here once a release carries it. `repository: dw-launcher` takes the APK of a launcher that
+dw-engine has not shipped yet, and the small phones also check that a larger system text keeps the launcher's page.
 
 | Case | What it checks |
 |---|---|

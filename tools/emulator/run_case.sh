@@ -352,7 +352,7 @@ if [[ -n "${shut_width:-}" ]]; then
   fold_and_unfold "$width $height" "$shut_width $shut_height" "$density"
 fi
 if [[ "$profile" == small ]]; then
-  # Android makes the launcher's activity again, once or twice, with a new page each time.
+  # The launcher keeps its page and its text grows.
   adbs shell settings put system font_scale 1.5
   tour_launcher launcher-large-text launcher
   adbs shell settings put system font_scale 1.0
