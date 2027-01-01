@@ -24,9 +24,15 @@ ccache="${DWE_CCACHE_DIR:-$root/build/android-cache/ccache}"
 mkdir -p "$cache" "$ccache" "$out"
 out="$(cd "$out" && pwd)"
 
+# The second interface comes down here: the image has no xz to unpack it. In there it is found ready.
+second_ui() { "$engine/packages/tooling/package/ui_modern.sh" "$1" >/dev/null; }
+
 ndk_args=()
 case "$preset" in
   android-*-game)
+    system=aarch64-linux-android
+    [[ "$preset" != android-x64-game ]] || system=x86_64-linux-android
+    second_ui "$system"
     ndk="${ANDROID_NDK_HOME:?set ANDROID_NDK_HOME to the NDK}"
     ndk_args=(-e ANDROID_NDK_HOME="$ndk" -v "$ndk:$ndk:ro")
     targets="game dwx_cli"
@@ -35,6 +41,7 @@ case "$preset" in
       cp 'build/$preset/apps/dwx/dwx' '$out/apps/dwx/'"
     ;;
   linux-dwx)
+    second_ui aarch64-linux-android
     targets="dwx_cli"
     after="source tools/lib.sh
       cook_team_packs_into '$out/packs' 'build/$preset/apps/dwx/dwx'"
