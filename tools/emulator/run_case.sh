@@ -196,12 +196,27 @@ launcher_end() {
     "$out/logcat.txt" | tail -n 12 || true
 }
 
-tour_launcher() {
-  local prefix="$1" answer
-  shift
-  step="$prefix"
+# Google's services restart themselves on a fresh emulator, and Android ends every app that was using them.
+ended_by_services() {
+  sleep 1
+  grep -aqE "Killing [0-9]+:$ANDROID_PACKAGE/.* depends on provider com\.google\..* in dying proc" "$out/logcat.txt"
+}
+
+run_tour() {
   adbs shell am start -W -n "$ANDROID_PACKAGE/$ANDROID_ACTIVITY" >/dev/null
-  if answer="$(timeout "$TOUR_SECONDS" node "$here/launcher_tour.mjs" "$serial" "$ANDROID_PACKAGE" "$out" "$prefix" "$@" 2>&1)"; then
+  timeout "$TOUR_SECONDS" node "$here/launcher_tour.mjs" "$serial" "$ANDROID_PACKAGE" "$out" "$@" 2>&1
+}
+
+tour_launcher() {
+  local prefix="$1" answer toured=true
+  step="$prefix"
+  answer="$(run_tour "$@")" || toured=false
+  if ! $toured && ! alive "$ANDROID_PACKAGE" && ended_by_services; then
+    note "$prefix-again" "Google's services restarted and took the launcher with them"
+    toured=true
+    answer="$(run_tour "$@")" || toured=false
+  fi
+  if $toured; then
     note "$prefix" "$answer"
   else
     require_device

@@ -2,4 +2,11 @@
 # Android makes the launcher's activity again when the news of its installation finds it open.
 [[ -e "$STATE/announced" ]] || { echo "launcher_tour: a newer page took its place" >&2; exit 1; }
 [[ "$SCENE" != stuck ]] || { echo "launcher_tour: timed out waiting for the launcher's page" >&2; exit 1; }
+if [[ "$SCENE" == services-restart && ! -e "$STATE/restarted" ]]; then
+  touch "$STATE/restarted" "$STATE/gone"
+  echo "01-01 17:43:45.933   547  1939 I ActivityManager: Killing 41:org.indiemoddinggames.dwe/u0a192 (adj 0): depends on provider com.google.android.gms/.fonts.provider.FontsProvider in dying proc com.google.android.gms.persistent (adj -10000)" >>"$STATE/log"
+  "$REAL_SLEEP" 1
+  echo "launcher_tour: the page went away" >&2
+  exit 1
+fi
 echo "8 screens, graphics $LAUNCHER"

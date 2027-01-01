@@ -51,6 +51,10 @@ if ! grep -q 'at a.Stuck.wait' "$STATE/said.txt" || ! grep -q 'libc.so (syscall+
   wrong=1
 fi
 
+try services-restart services-restart 34 $VULKAN_1_3 hardware ok big
+expect 0 launcher "8 screens"
+expect 0 launcher-again "Google's services restarted"
+
 try never-announced never-announced 34 $VULKAN_1_3 hardware ok big
 expect 1 install "FAILED: Android did not finish announcing it in 120 s: Test barrier failed"
 
